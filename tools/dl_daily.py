@@ -13,6 +13,7 @@
   python tools/dl_daily.py --start 2019-01-01 --end 2026-12-10 --limit 20
   python tools/dl_daily.py --universe data/universe.json --workers 4 --src em
   python tools/dl_daily.py --force            # 已存在的文件重下
+  python tools/dl_daily.py --inc --end 2026-12-10   # 已存在的文件只补最后几天
 
 票池文件（--universe）三种写法都认：
   ["000001", "600000"]            / {"stocks": [...]}
@@ -22,6 +23,7 @@ $QV_DATA/universe.json；--limit 只取前 N 只（小样本试用）。
 """
 import argparse
 import csv
+import datetime as dt
 import gzip
 import json
 import os
@@ -103,25 +105,72 @@ def write_csv_gz(path, rows):
     os.replace(tmp, path)
 
 
-def fetch_bs(codes, start, end, out, force):
+def read_csv_gz(path):
+    """读已有文件 → (末行日期, 全部数据行)；空文件/坏表头返回 (None, [])。"""
+    try:
+        with gzip.open(path, "rt", encoding="utf-8", newline="") as f:
+            r = csv.reader(f)
+            if next(r, None) != FIELDS:
+                return None, []
+            rows = [row for row in r if row and row[0]]
+    except (OSError, EOFError, gzip.BadGzipFile):
+        return None, []
+    return (rows[-1][0] if rows else None), rows
+
+
+def next_day(d):
+    return (dt.date.fromisoformat(d) + dt.timedelta(days=1)).isoformat()
+
+
+def append_csv_gz(path, new_rows):
+    """把 new_rows 并进已有文件（整份重写，表头只出现一次）。
+
+    校验：新行日期严格大于旧末行、新行之间不重复且递增。返回 (旧末行, 新增行数)。
+    """
+    last, old = read_csv_gz(path)
+    if not old:
+        raise ValueError(f"{path.name}: 旧文件无数据行，无法追加")
+    dates = [r[0] for r in new_rows]
+    if any(d <= last for d in dates):
+        raise ValueError(f"{path.name}: 新行 {min(dates)} 未晚于旧末行 {last}")
+    if len(dates) != len(set(dates)):
+        raise ValueError(f"{path.name}: 新行日期重复")
+    if any(dates[i] >= dates[i + 1] for i in range(len(dates) - 1)):
+        raise ValueError(f"{path.name}: 新行日期非递增")
+    write_csv_gz(path, old + new_rows)
+    return last, len(new_rows)
+
+
+def fetch_bs(codes, start, end, out, force, inc=False):
     import baostock as bs
     lg = bs.login()
     if lg.error_code != "0":
         sys.exit(f"baostock 登录失败：{lg.error_msg}")
     t0 = time.time()
-    ok = skipped = empty = 0
+    ok = skipped = empty = appended = uptodate = 0
     fails = []
     try:
         for i, code in enumerate(codes, 1):
             p = out / (to_path_code(code) + ".csv.gz")
+            q_start = start
             if p.exists() and not force:
-                skipped += 1
-                continue
+                last = read_csv_gz(p)[0] if inc else None
+                if not inc:
+                    skipped += 1
+                    continue
+                if last is None:            # 文件坏了：整份重下
+                    pass
+                elif last >= end:           # 已经到 end，不用补
+                    uptodate += 1
+                    continue
+                else:
+                    q_start = max(start, next_day(last))
             rows = []
+            rs = None
             for attempt in range(4):
                 rs = bs.query_history_k_data_plus(
                     to_bs_code(code), ",".join(FIELDS),
-                    start_date=start, end_date=end, frequency="d", adjustflag="3")
+                    start_date=q_start, end_date=end, frequency="d", adjustflag="3")
                 if rs.error_code == "0":
                     while rs.next():
                         r = rs.get_row_data()
@@ -130,19 +179,30 @@ def fetch_bs(codes, start, end, out, force):
                     break
                 time.sleep(1.5 * (attempt + 1))
             if not rows:
-                empty += 1
-                fails.append((code, rs.error_msg))
+                if p.exists() and not force and inc and q_start > start:
+                    uptodate += 1     # 没有更新的交易日（停牌/窗口内无 bar）
+                else:
+                    empty += 1
+                    fails.append((code, rs.error_msg if rs else "no result"))
+            elif p.exists() and not force and inc and q_start > start:
+                try:
+                    append_csv_gz(p, rows)
+                    appended += 1
+                except ValueError as e:
+                    fails.append((code, str(e)))
+                    empty += 1
             else:
                 write_csv_gz(p, rows)
                 ok += 1
             if i % 20 == 0 or i == len(codes):
                 el = time.time() - t0
                 eta = el / i * (len(codes) - i)
-                print(f"[{i}/{len(codes)}] ok={ok} skip={skipped} empty={empty} "
-                      f"{el:.0f}s ETA {eta:.0f}s", flush=True)
+                print(f"[{i}/{len(codes)}] ok={ok} inc={appended} skip={skipped} "
+                      f"uptodate={uptodate} empty={empty} {el:.0f}s ETA {eta:.0f}s", flush=True)
     finally:
         bs.logout()
-    return ok, skipped, empty, fails
+    return {"ok": ok, "skipped": skipped, "empty": empty,
+            "appended": appended, "uptodate": uptodate, "fails": fails}
 
 
 def secid(code):
@@ -183,27 +243,49 @@ def fetch_em_one(code, beg, end):
             time.sleep(1.5 * (i + 1))
 
 
-def fetch_em(codes, start, end, out, force, workers):
+def fetch_em(codes, start, end, out, force, workers, inc=False):
     from concurrent.futures import ThreadPoolExecutor
-    beg, endc = start.replace("-", ""), end.replace("-", "")
-    todo = [c for c in codes if force or not (out / (to_path_code(c) + ".csv.gz")).exists()]
-    skipped = len(codes) - len(todo)
-    ok, empty, fails = 0, 0, []
+    endc = end.replace("-", "")
+
+    def plan(c):
+        """→ (code, beg, 是否增量)；None 表示跳过。"""
+        p = out / (to_path_code(c) + ".csv.gz")
+        if force or not p.exists():
+            return c, start.replace("-", ""), False
+        if not inc:
+            return None
+        last = read_csv_gz(p)[0]
+        if last is None or last >= end:
+            return None
+        return c, next_day(last).replace("-", ""), True
+
+    plans = [x for x in (plan(c) for c in codes) if x]
+    skipped = len(codes) - len(plans)
+    ok = appended = empty = 0
+    fails = []
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        for i, (code, rows, err) in enumerate(ex.map(
-                lambda c: (c, *fetch_em_one(c, beg, endc)), todo), 1):
+        for i, (code, rows, err, is_inc) in enumerate(ex.map(
+                lambda t: (t[0], *fetch_em_one(t[0], t[1], endc), t[2]), plans), 1):
             if err or not rows:
                 empty += 1
                 fails.append((code, err or "no rows"))
+            elif is_inc:
+                try:
+                    append_csv_gz(out / (to_path_code(code) + ".csv.gz"), rows)
+                    appended += 1
+                except ValueError as e:
+                    empty += 1
+                    fails.append((code, str(e)))
             else:
                 write_csv_gz(out / (to_path_code(code) + ".csv.gz"), rows)
                 ok += 1
-            if i % 20 == 0 or i == len(todo):
+            if i % 20 == 0 or i == len(plans):
                 el = time.time() - t0
-                print(f"[{i}/{len(todo)}] ok={ok} skip={skipped} empty={empty} "
-                      f"{el:.0f}s ETA {el / i * (len(todo) - i):.0f}s", flush=True)
-    return ok, skipped, empty, fails
+                print(f"[{i}/{len(plans)}] ok={ok} inc={appended} skip={skipped} empty={empty} "
+                      f"{el:.0f}s ETA {el / i * (len(plans) - i):.0f}s", flush=True)
+    return {"ok": ok, "skipped": skipped, "empty": empty,
+            "appended": appended, "uptodate": 0, "fails": fails}
 
 
 def main(argv=None):
@@ -215,7 +297,9 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=4, help="仅 --src em 生效（baostock 单会话串行）")
     ap.add_argument("--limit", type=int, default=0, help="只下前 N 只（小样本验收用）")
     ap.add_argument("--src", choices=["baostock", "em"], default="baostock")
-    ap.add_argument("--force", action="store_true", help="已存在的文件也重下")
+    ap.add_argument("--force", action="store_true", help="已存在的文件也重下（优先级高于 --inc）")
+    ap.add_argument("--inc", action="store_true",
+                    help="增量：文件已存在但末行早于 --end 时只补 (末行+1, end)，追加不重写历史")
     a = ap.parse_args(argv)
 
     out = Path(a.out)
@@ -240,16 +324,19 @@ def main(argv=None):
         print(f"小样本：只取前 {len(codes)} 只")
     print(f"区间 {a.start} ~ {a.end}，后端 {a.src}，输出 {out}")
 
+    if a.force and a.inc:
+        print("--force 优先于 --inc：全部重下")
     if a.src == "baostock":
-        ok, skipped, empty, fails = fetch_bs(codes, a.start, a.end, out, a.force)
+        st = fetch_bs(codes, a.start, a.end, out, a.force, a.inc and not a.force)
     else:
         print("⚠ em 后端为前复权且字段不全（turn/isST/tradestatus 缺失），不要用于因子回测")
-        ok, skipped, empty, fails = fetch_em(codes, a.start, a.end, out, a.force, a.workers)
+        st = fetch_em(codes, a.start, a.end, out, a.force, a.workers, a.inc and not a.force)
 
-    print(f"完成：写入 {ok}，跳过 {skipped}，无数据 {empty}")
-    if fails:
-        print("失败样本：", fails[:10])
-    return 0 if ok or skipped else 1
+    print(f"完成：写入 {st['ok']}，增量追加 {st['appended']}，跳过 {st['skipped']}，"
+          f"已最新 {st['uptodate']}，无数据 {st['empty']}")
+    if st["fails"]:
+        print("失败样本：", st["fails"][:10])
+    return 0 if (st["ok"] or st["appended"] or st["skipped"] or st["uptodate"]) else 1
 
 
 if __name__ == "__main__":

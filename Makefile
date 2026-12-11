@@ -9,6 +9,7 @@ END ?= $(shell date +%Y-%m-%d)
 FIN_START ?= 2019-03-31
 STRAT ?= smallcap
 SMALL ?=
+INC ?=
 ifeq ($(SMALL),1)
   LIMIT := 20
   HOLDINGS ?= 5
@@ -27,6 +28,7 @@ help:
 	@echo "make setup            uv sync（建 .venv、装依赖，锁版本）"
 	@echo "make data            全量日线 + 财务快照（约 320MB / 8~15 小时，建议后台跑）"
 	@echo "make data SMALL=1    小样本：前 20 只 + 财务快照（约 5~10 分钟 / 17MB）"
+	@echo "make data INC=1      增量：只补已有文件末行之后的数据（文件不存在才全量）"
 	@echo "make check           数据质检（对照 data/manifest.json）"
 	@echo "make bt              跑一条基线回测（默认 smallcap，STRAT/HOLDINGS/SET 可改）"
 	@echo "make report          渲染最新一次 run 的报告"
@@ -36,7 +38,7 @@ setup:
 	uv sync --frozen
 
 data:
-	$(PY) tools/dl_daily.py --start $(START) --end $(END) --limit $(LIMIT)
+	$(PY) tools/dl_daily.py --start $(START) --end $(END) --limit $(LIMIT) $(if $(INC),--inc,)
 	$(PY) tools/dl_fin.py --start $(FIN_START) --end $(END)
 
 check:
