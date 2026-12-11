@@ -15,7 +15,7 @@
 | 粒度 | 一只股票一个文件：`<代码>.<sz\|sh>.csv.gz`，如 `000001.sz.csv.gz` |
 | 复权 | **不复权**（原始成交价）。后复权净值由 `pctChg` 复利重建：`fac=(1+pctChg/100).cumprod()/close` |
 | 行数 | `000001.sz` 1926 行（2019-01-02 ~ 2026-12-10，随时间增长） |
-| 覆盖 | 沪深主板/创业板/科创板，2019-01-01 起 |
+| 覆盖 | 沪深主板/创业板/科创板，2019-01-01 起；清单快照 5454 只（含退市），baostock 现存活清单约 5200 只 |
 | 来源 | baostock `query_history_k_data_plus(adjustflag="3", frequency="d")` |
 | 更新 | 每交易日收盘后；`tools/dl_daily.py` 只补缺、不重写已有文件 |
 | 重建 | `uv run python tools/dl_daily.py --start 2019-01-01`（`--limit 20` 小样本） |
