@@ -49,7 +49,8 @@ def _load_one(path):
     vol = pd.to_numeric(d["volume"], errors="coerce")
     turn = pd.to_numeric(d["turn"], errors="coerce")
     with np.errstate(divide="ignore", invalid="ignore"):
-        d["mc"] = d["close"] * vol * 100.0 / turn
+        # volume 单位是股（不是手），turn 是百分比：close*volume/turn 直接得流通市值（元）
+        d["mc"] = d["close"] * vol / turn
     d["age"] = np.arange(len(d))
     return d
 
@@ -284,12 +285,11 @@ def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
     with np.errstate(invalid="ignore", divide="ignore"):
         factors["mom120"] = AC.astype(np.float64) / np.roll(AC, 120, axis=0).astype(np.float64) - 1.0
     factors["mom120"][:120] = np.nan
-    # 量纲离谱的直接置 NaN
-    for k in ("pe", "ps"):
+    # 方向：-MC/净利润 越大越便宜。亏损（np_ttm ≤ 0）或无穷收（rev_ttm ≤ 0）时比率无经济含义，置 NaN。
+    # 注意：不要写 pe<=0（盈利股的 -MC/np 本来就是负的，那样会把全部盈利股滤掉）。
+    for k, base in (("pe", "np_ttm"), ("ps", "rev_ttm")):
         x = factors[k]
-        x[~np.isfinite(x)] = np.nan
-    factors["pe"][factors["pe"] <= 0] = np.nan   # 亏损或市值异常
-    factors["ps"][factors["ps"] <= 0] = np.nan
+        x[~(np.isfinite(x) & (F[base] > 0))] = np.nan
 
     if rebalance == "weekly":
         iso = cal.isocalendar()

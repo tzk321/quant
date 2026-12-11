@@ -2,7 +2,7 @@
 
 规则：
 - 池：文件名 60/00 开头（含 .sz/.sh）；剔 ST、上市<60 交易日、当日停牌、不复权收盘<1、turn<=0
-- 信号：每月最后一个交易日，按流通市值 close*volume*100/turn 升序取 N 只
+- 信号：每月最后一个交易日，按流通市值 close*volume/turn 升序取 N 只（volume 单位股，turn 为 %）
 - 成交：次月首个交易日开盘买入，下个调仓日的次一交易日开盘卖出；期末按最后一天收盘 MTM
 - 成本：COST-POLICY v1（留存不收费，只对名册变动收双边）
 - 基准：同池等权（同过滤），期内日频再平衡，零成本
@@ -67,7 +67,8 @@ def _panel(pool, cal):
         AC[pp, j] = d["ac"].to_numpy()
         RAW[pp, j] = d["close"].to_numpy()
         with np.errstate(divide="ignore", invalid="ignore"):
-            MC[pp, j] = (d["close"].to_numpy() * d["volume"].to_numpy() * 100.0
+            # volume 单位股、turn 为百分比 → close*volume/turn = 流通市值（元）
+            MC[pp, j] = (d["close"].to_numpy() * d["volume"].to_numpy()
                          / pd.to_numeric(d["turn"], errors="coerce").to_numpy())
         ST[pp, j] = pd.to_numeric(d["isST"], errors="coerce").fillna(1).to_numpy().astype(np.int8)
         TS[pp, j] = pd.to_numeric(d["tradestatus"], errors="coerce").fillna(0).to_numpy().astype(np.int8)
