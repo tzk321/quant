@@ -1,6 +1,6 @@
 # qv · A股量化回测系统
 
-一套单口径的 A 股日频回测：数据统一从 `qvcore/data.py` 取，策略是 `qvstrategies/` 下带 `run()` 的模块，成本与指标口径写死在 `qvcore/core.py`，结论只认 `qv.py run`。路径全部经 `qvcore/paths.py`（支持 `QV_ROOT`/`QV_DATA` 等环境变量），数据可用自带工具重建（日线 baostock、财务东财），仓库不含任何绝对路径。实验纪律与判定门槛见 [docs/SPEC.md](docs/SPEC.md)。
+一套单口径的 A 股日频回测：数据统一从 `qvcore/data.py` 取，策略是 `qvstrategies/` 下带 `run()` 的模块，成本与指标口径写死在 `qvcore/core.py`，结论只认 `qv.py run`。路径全部经 `qvcore/paths.py`（支持 `QV_ROOT`/`QV_DATA` 等环境变量），数据可用自带工具重建（日线 baostock、财务东财）；路径只走 `qvcore/paths.py`，全仓无写死的本机路径（唯一例外是它对旧容器 `/root/amcp` 的兼容兜底）。实验纪律与判定门槛见 [docs/SPEC.md](docs/SPEC.md)。
 
 ```bash
 make setup          # uv sync：建 .venv、锁版本装依赖
