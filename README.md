@@ -10,6 +10,7 @@ make bt             # 基线回测 → runs/<时间戳>_smallcap/summary.json
 ```
 
 - 从零搭建、耗时与数据量：[docs/SETUP.md](docs/SETUP.md)
+- **回测方法论（数据源/复权/因子/撮合/成本/基准/指标/局限）：[docs/METHODS.md](docs/METHODS.md)**
 - 数据字典（字段 / 来源 / 更新频率 / 如何重建）：[docs/DATA.md](docs/DATA.md)
 - 时点纪律（财务按公告日而非报告期对齐）：[docs/PIT.md](docs/PIT.md)
 - 回测与判决规范：[docs/SPEC.md](docs/SPEC.md)
