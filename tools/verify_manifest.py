@@ -81,7 +81,7 @@ def scan(p: Path, data: Path):
                 if not line.strip():
                     continue
                 lines += 1
-                if rel.startswith("all_daily_bs/"):
+                if rel.startswith("all_daily_bs/") and rel.endswith(".csv.gz"):
                     dates.append(line[:10])
                 elif p.suffix == ".jsonl":
                     i = line.find('"')
@@ -92,7 +92,8 @@ def scan(p: Path, data: Path):
             entry["n"] = lines
         if dates:
             entry["a"], entry["b"] = dates[0], dates[-1]
-            entry["_dates"] = dates if rel.startswith("all_daily_bs/") else None
+            entry["_dates"] = dates if (rel.startswith("all_daily_bs/")
+                                        and rel.endswith(".csv.gz")) else None
     return entry
 
 
@@ -159,12 +160,12 @@ def check(data: Path, man_path: Path, strict=False, list_missing=0):
             if now["sha256"] != e["sha256"] and not trunc:
                 changes.append(k)
         top = k.split("/")[0]
-        if top in EXPECT_HEADER:
+        if top in EXPECT_HEADER and k.endswith((".csv", ".csv.gz")):
             hdr = now.get("head", "")
             exp = EXPECT_HEADER[top]
             if hdr != exp:
                 errors.append(f"{k}: 表头不符（{hdr[:40]}… ≠ {exp[:40]}…）")
-        if k.startswith("all_daily_bs/"):
+        if k.startswith("all_daily_bs/") and k.endswith(".csv.gz"):
             ds = now.get("_dates")
             if ds is not None:
                 if len(ds) != len(set(ds)):

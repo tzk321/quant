@@ -26,7 +26,7 @@ STRICT_FLAG := $(if $(STRICT),--strict,)
 help:
 	@echo "make setup            uv sync（建 .venv、装依赖，锁版本）"
 	@echo "make data            全量日线 + 财务快照（约 320MB / 8~15 小时，建议后台跑）"
-	@echo "make data SMALL=1    小样本：前 20 只 + 财务快照（约 6~10 分钟 / 17MB）"
+	@echo "make data SMALL=1    小样本：前 20 只 + 财务快照（约 5~10 分钟 / 17MB）"
 	@echo "make check           数据质检（对照 data/manifest.json）"
 	@echo "make bt              跑一条基线回测（默认 smallcap，STRAT/HOLDINGS/SET 可改）"
 	@echo "make report          渲染最新一次 run 的报告"
