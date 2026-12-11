@@ -25,9 +25,13 @@ qvcore/
 tools/
   dl_daily.py           日线下载（baostock 默认，--inc 增量补数）
   dl_fin.py             财务快照（东财，按报告期）
+  rebuild_universe.py   重建全量票池（含退市）→ data/universe_all.json
   verify_manifest.py    数据质检（缺失/截断/表头/日期不连续）
+  fetch_*.py            转债/分红/下修/打新等辅助数据（历史保留）
+  desk/                 展示与台账（gen_desk / gen_html / mkbench / log_day …）
 runs/<时间戳>_<策略>/    summary.json + trades.csv + nav.csv
 docs/                  规范、方法论、数据字典、时点纪律、搭建指南
+_archive/              已归档的一次性脚本与历史产物（含 `20261211-cleanup/README.md` 移动清单）
 BRIEF*.md（根目录）   每个实验的立项书：假设 + 门槛 + 搜索空间
 LOOP.md                实验台账：编号 / 实验 / BRIEF / 结果 / 判决
 ```
@@ -70,11 +74,16 @@ uv run python qv.py bt factor \
 
 ## 基线结果（2026-12-11，全量 5454 只，2020-12-01 ~ 2026-12-10）
 
+默认成交口径：`limit=true`（涨停买不到、跌停卖不掉，见 `docs/LIMIT-IMPACT.md`）、`delist=true`（持仓期内退市按最后有价日清仓）。
+
 | 策略 | 年化 | Sharpe | MaxDD | 年化超额 | 门槛 |
 |---|---|---|---|---|---|
-| `factor size+trend N=50` | 19.06% | 0.943 | −24.19% | +11.26pp | **2/4** |
-| `smallcap N=50` | 11.08% | 0.559 | −40.48% | +4.35pp | 2/4 |
-| `factor ps N=50`（参考） | 13.36% | 0.734 | — | — | — |
+| `factor size+trend N=50` | 18.84% | 0.939 | −25.04% | +11.04pp | **2/4** |
+| `smallcap N=50` | 10.08% | 0.524 | −40.62% | +3.35pp | 2/4 |
+| `factor ps N=50`（参考，旧口径） | 13.36% | 0.734 | — | — | — |
+
+与上一版（不管涨跌停、退市按 0 收益）的差别：`size+trend` 19.06% → 18.84%，`smallcap` 11.08% → 10.08%。
+拆开看是「退市清仓 −0.10/−0.16pp + 涨跌停 −0.12/−0.84pp」，逐项对比表在 `docs/LIMIT-IMPACT.md`。
 
 **诚实结论**：主线的收益主要来自小市值 beta + 熊市空仓，不是稳定 alpha；
 2022、2024 两年都是负超额，趋势风控在震荡市会反复挨打。容量约 1600 万（小市值票流动性上限）。

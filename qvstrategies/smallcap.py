@@ -14,16 +14,23 @@ import numpy as np
 import pandas as pd
 
 from qvcore.core import DATA, period_cost, metrics
+from qvcore.trading import band_pct, limit_flags, path_with_sales, sell_plan
 
 DAILY = DATA / "all_daily_bs"
 
 
-def _load_code(path):
+def _load_code(path, code=None):
     d = pd.read_csv(path, parse_dates=["date"])
     if d.empty:
         return None
     d = d.sort_values("date").reset_index(drop=True)
-    d["fac"] = (1 + d["pctChg"].fillna(0) / 100).cumprod() / d["close"]
+    if code is None:
+        code = os.path.basename(path).split(".")[0]
+    pct = pd.to_numeric(d["pctChg"], errors="coerce")
+    st = pd.to_numeric(d.get("isST"), errors="coerce").fillna(0).to_numpy()
+    band = band_pct(code, d["date"].values.astype("datetime64[D]"), st)
+    d["limup"], d["limdn"] = limit_flags(pct.to_numpy(dtype="float64"), band)
+    d["fac"] = (1 + pct.fillna(0) / 100).cumprod() / d["close"]
     d["ao"] = d["open"] * d["fac"]
     d["ac"] = d["close"] * d["fac"]
     d["age"] = np.arange(len(d))
@@ -36,7 +43,7 @@ def load_pool(limit=None):
         base = os.path.basename(f).split(".")[0]
         if not (base.startswith("60") or base.startswith("00")):
             continue
-        d = _load_code(f)
+        d = _load_code(f, base)
         if d is not None:
             out[base] = d
         if limit and len(out) >= limit:
@@ -55,6 +62,8 @@ def _panel(pool, cal):
     ST = np.zeros((T, N), np.int8)
     TS = np.zeros((T, N), np.int8)
     AGE = np.zeros((T, N), np.int32)
+    LIMUP = np.zeros((T, N), np.int8)
+    LIMDN = np.zeros((T, N), np.int8)
     for j, c in enumerate(codes):
         d = pool[c]
         p = d["date"].map(pos).to_numpy()
@@ -73,9 +82,12 @@ def _panel(pool, cal):
         ST[pp, j] = pd.to_numeric(d["isST"], errors="coerce").fillna(1).to_numpy().astype(np.int8)
         TS[pp, j] = pd.to_numeric(d["tradestatus"], errors="coerce").fillna(0).to_numpy().astype(np.int8)
         AGE[pp, j] = d["age"].to_numpy()
+        if "limup" in d:
+            LIMUP[pp, j] = d["limup"].to_numpy().astype(np.int8)
+            LIMDN[pp, j] = d["limdn"].to_numpy().astype(np.int8)
     MC[~np.isfinite(MC)] = np.nan
     MC[MC <= 0] = np.nan
-    return codes, OP, AC, MC, RAW, ST, TS, AGE
+    return codes, OP, AC, MC, RAW, ST, TS, AGE, LIMUP, LIMDN
 
 
 def _run_path(AC, lo, hi, cols, entry):
@@ -84,13 +96,13 @@ def _run_path(AC, lo, hi, cols, entry):
     return np.where(np.isfinite(v), v, np.nan)
 
 
-def run(holdings=20, start="2020-12-01", end=None, cost=True):
+def run(holdings=20, start="2020-12-01", end=None, cost=True, limit=True, delist=True):
     pool = load_pool()
     start = pd.Timestamp(start)
     end = pd.Timestamp(end) if end else max(df["date"].max() for df in pool.values())
     cal = pd.DatetimeIndex(sorted({d for df in pool.values()
                                    for d in df["date"] if start <= d <= end}))
-    codes, OP, AC, MC, RAW, ST, TS, AGE = _panel(pool, cal)
+    codes, OP, AC, MC, RAW, ST, TS, AGE, LIMUP, LIMDN = _panel(pool, cal)
     T = len(cal)
     me = pd.Series(cal, index=cal).groupby([cal.year, cal.month]).last().values
     me = [pd.Timestamp(x) for x in me]
@@ -101,6 +113,9 @@ def run(holdings=20, start="2020-12-01", end=None, cost=True):
     bench_pts = [(cal[0], 1.0)]
     prev = []
     rows = []
+    excl = 0            # 因涨停买不到而被剔除的次数
+    delayed = 0         # 因跌停顺延卖出的仓次数
+    delisted = 0        # 持仓期内退市的仓次数
     for k, d in enumerate(me[:-1]):
         s = pos[d]
         nxt = pos[me[k + 1]]
@@ -121,21 +136,46 @@ def run(holdings=20, start="2020-12-01", end=None, cost=True):
         order = idx[np.argsort(MC[s, idx], kind="stable")][:holdings]
         entry = OP[b, order].astype(np.float64)
         ok = np.isfinite(entry) & (entry > 0)
-        cols = order[ok]
-        ent = entry[ok]
+        cols, ent = order[ok], entry[ok]
+        n_excl = 0
+        if limit and len(cols):
+            keep = LIMUP[b, cols] != 1      # 买入日涨停 → 买不到，剔除且不补下一名
+            n_excl = int((~keep).sum())
+            cols, ent = cols[keep], ent[keep]
+            excl += n_excl
         if not len(cols):
             continue
-        exitp = AC[x, cols].astype(np.float64) if partial else OP[x, cols].astype(np.float64)
-        bad = ~np.isfinite(exitp)
+        px0 = (AC[x, cols] if partial else OP[x, cols]).astype(np.float64)
+        bad = ~np.isfinite(px0)
         if bad.any():
-            exitp[bad] = AC[x, cols[bad]].astype(np.float64)
-        bad = ~np.isfinite(exitp)
+            px0[bad] = AC[x, cols[bad]].astype(np.float64)
+        bad = ~np.isfinite(px0)
         if bad.any():
-            exitp[bad] = ent[bad]
+            px0[bad] = ent[bad]
+
+        # 卖出：跌停顺延（最多 5 个交易日）；持仓期内永久无行情视为退市，按最后一个有价日清仓
+        sx, exitp, _late = sell_plan(AC, LIMDN, x, cols, px0, T - 1, limit=limit)
+        notes = []
+        gone = np.zeros(len(cols), dtype=bool)
+        for i, c in enumerate(cols if delist else []):
+            have = np.flatnonzero(np.isfinite(AC[b:, int(c)]))
+            if not len(have):
+                continue
+            last = b + int(have[-1])
+            if last < x:
+                gone[i] = True
+                sx[i] = last
+                exitp[i] = float(AC[last, int(c)])
+                notes.append(f"退市:{codes[int(c)]}@{cal[last].date()}")
+        for i in np.flatnonzero(sx > x):
+            notes.append(f"跌停顺延:{codes[int(cols[i])]}@{cal[sx[i]].date()}")
+        delayed += int((sx > x).sum())
+        delisted += int(gone.sum())
+        t_sell = int(max(x, int(sx.max())))
 
         # 策略期内日频路径
-        vp = _run_path(AC, b, x, cols, ent)
-        for i, t in enumerate(range(b, x + 1)):
+        vp = path_with_sales(AC, b, t_sell, cols, ent, sx, exitp)
+        for i, t in enumerate(range(b, t_sell + 1)):
             if np.isfinite(vp[i]):
                 nav_pts.append((cal[t], nav_level * float(vp[i])))
 
@@ -144,7 +184,7 @@ def run(holdings=20, start="2020-12-01", end=None, cost=True):
         c_ = period_cost(replaced, sell_day, first=(k == 0)) if cost else 0.0
         net = gross - c_
         nav_level *= 1 + net
-        nav_pts[-1] = (sell_day, nav_level)
+        nav_pts[-1] = (cal[t_sell], nav_level)
 
         # 基准：同池等权，期内日频
         eb = OP[b, idx].astype(np.float64)
@@ -169,7 +209,7 @@ def run(holdings=20, start="2020-12-01", end=None, cost=True):
         rows.append({"signal_date": d.date(), "buy_date": cal[b].date(), "sell_date": sell_day.date(),
                      "n_pool": int(idx.size), "picks": len(cols), "replaced": round(replaced, 3),
                      "gross": round(gross, 5), "cost": round(c_, 6), "net": round(net, 5),
-                     "nav": round(nav_level, 5)})
+                     "nav": round(nav_level, 5), "excl_limit": n_excl, "notes": ";".join(notes)})
         prev = cols.tolist()
 
     nav_s = pd.Series(dict(nav_pts))
@@ -180,6 +220,7 @@ def run(holdings=20, start="2020-12-01", end=None, cost=True):
     mb = metrics(bench_s, "D") if len(bench_s) > 2 else {}
     tr = pd.DataFrame(rows)
     summary = {"strategy": f"smallcap N={holdings}", "holdings": holdings,
+               "limit": bool(limit), "delist": bool(delist), "limit_skips": excl, "sell_delayed": delayed, "delisted": delisted,
                "strat": m, "bench": mb,
                "excess_cagr": round(m.get("cagr", 0) - mb.get("cagr", 0), 4),
                "rebal": len(tr), "avg_replaced": round(tr["replaced"].mean(), 3) if len(tr) else 0}

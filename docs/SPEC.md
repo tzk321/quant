@@ -42,8 +42,8 @@
 3.2 基本面数据位于 `data/fin/`；可转债数据位于 `data/cb/`、`data/cbdn/`。
 
 3.3 日线更新走 `tools/dl_daily.py`（默认 baostock，`--inc` 只补已有文件末行之后的数据；
-`--src em` 为东财应急后端，字段不全，不得用于因子回测）。`daily_tx_inc.py`（腾讯批量增量）、
-`daily_bs_inc.py` 是历史一次性脚本，不再作为主路径。
+`--src em` 为东财应急后端，字段不全，不得用于因子回测）。`tools/daily_tx_inc.py`（腾讯批量增量）、
+`tools/daily_bs_inc.py` 是历史一次性脚本，不再作为主路径。
 Baostock **不得**设置 socket 超时（同一出口 IP 多会话会互踢），也不可开多进程并发。
 
 3.4 回测开始前须确认数据最新交易日，确认方式：
@@ -101,10 +101,12 @@ python3 qv.py report [--run runs/<dir>]
 | `dd_trigger` | 浮点，默认 0.15 | `risk=dd` 的回撤触发阈值 |
 | `ma_window` | 整数，默认 200 | `risk=trend` 的均线窗口 |
 | `cost` | 布尔 | 是否计交易成本，**回测须为 `true`** |
+| `limit` | 布尔，默认 `true` | 是否建模涨跌停（买入日涨停剔除、卖出日跌停顺延），关掉回旧口径，见 `docs/LIMIT-IMPACT.md` |
+| `delist` | 布尔，默认 `true` | 持仓期内退市的票是否按最后一个有价日清仓（`trades.csv` 的 `notes` 记一笔） |
 | `include_last` | 布尔 | 是否将数据末日那个月的月末也当决策点（末日即决策日时不生成，无副作用） |
 | `start` / `end` | `YYYY-MM-DD` | 回测区间 |
 
-5.4 其余策略模块：`smallcap`（微盘轮动）、`etf_rot`（ETF 动量）、`fund`（基本面）、
+5.4 其余策略模块：`smallcap`（微盘轮动，同样支持 `limit` / `delist` / `cost`）、`etf_rot`（ETF 动量）、`fund`（基本面）、
 `lhb`（龙虎榜事件）、`cb_dblow`（转债双低）。
 
 ---
