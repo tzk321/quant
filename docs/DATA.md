@@ -76,7 +76,7 @@
 
 | 文件 | 内容 | 字段 | 重建 |
 |---|---|---|---|
-| `cb/list.json` | 转债发行清单（数组，含已退市） | `SECURITY_CODE` `SECUCODE` `SECURITY_NAME_ABBR` `LISTING_DATE` `DELIST_DATE` `CONVERT_STOCK_CODE` `INITIAL_TRANSFER_PRICE` `TRANSFER_START_DATE` `EXPIRE_DATE` `ACTUAL_ISSUE_SCALE` `RATING` 等 | `uv run python fetch_cb.py` |
+| `cb/list.json` | 转债发行清单（数组，含已退市） | `SECURITY_CODE` `SECUCODE` `SECURITY_NAME_ABBR` `LISTING_DATE` `DELIST_DATE` `CONVERT_STOCK_CODE` `INITIAL_TRANSFER_PRICE` `TRANSFER_START_DATE` `EXPIRE_DATE` `ACTUAL_ISSUE_SCALE` `RATING` 等 | `uv run python tools/fetch_cb.py` |
 | `cb/day/<代码>.csv.gz` | 单只转债日线 | `date,open,close,high,low,volume` | 新浪财经 `CN_MarketData.getKLineData`（见 `paper` 侧脚本）；量纲为「张」，与股不同的口径 |
 
 双低策略（`qvstrategies/cb_dblow.py`）读 `cb/`；转股溢价率需结合正股日线与转股价。
@@ -96,7 +96,7 @@ ETF 轮动（`qvstrategies/etf_rot.py`）用 `sh511010` 当现金腿、`sh510300
 
 东财 `RPT_SHAREBONUS_DET`，字段：`SECURITY_CODE` `SECURITY_NAME_ABBR` `PRETAX_BONUS_RMB`
 （每 10 股税前派息）`EX_DIVIDEND_DATE` `REPORT_DATE` `ASSIGN_PROGRESS`。
-重建：`uv run python fetch_div.py`（从 2019 起，支持断点续抓）。
+重建：`uv run python tools/fetch_div.py`（从 2019 起，支持断点续抓）。
 
 ## 7. `minute/adj/<代码>/<年>.csv.gz` — 5 分钟线
 
@@ -107,14 +107,14 @@ ETF 轮动（`qvstrategies/etf_rot.py`）用 `sh511010` 当现金腿、`sh510300
 
 | 路径 | 内容 |
 |---|---|
-| `universe.json` | 当前票池，`{"generated","selection_date","rule","source","count","stocks"}`。无此文件时 `tools/dl_daily.py` 首次运行会从 baostock 生成（全 A 股约 5200 只，`stocks` 为 6 位代码字符串） |
-| `universe_all.json` | 上次全市场快照（5454 只，`{"generated","selection_date","source","count","stocks"}`），用于核对退市票口径 |
+| `universe_all.json` | **票池权威文件**：`{"generated","source","count","alive","delisted","stocks"}`。`alive` = baostock 当日上市清单（5224 只），`delisted` = 退市清单 `[{code,out_date}]`（344 只），`stocks` = 两者并集（5568 只）。由 `tools/rebuild_universe.py` 或 `tools/dl_daily.py` 首次运行生成 |
+| `universe.json` | 兼容视图，与 `universe_all.json` **同口径**（`{"generated","source","count","note","stocks"}`，5568 只）。两个文件都由同一个写入函数一起生成，不再存在「256 只流动性池」的版本（旧的 256 只流动性池留档在 `_archive/20261211-cleanup/artifacts/universe-256-legacy.json`） |
 | `index-000300.json` | 沪深 300 历史成分/权重快照（本地未放入库数据，缺失时不用它能跑） |
 | `industry.json` | 行业分类快照（同上，本地未放） |
-| `repo/gc001.csv` | 国债逆回购 GC001 日利率（现金计息口径，`cash_repo.py` 用） |
+| `repo/gc001.csv` | 国债逆回购 GC001 日利率（现金计息口径，`_archive/20261211-cleanup/cash_repo.py.deprecated` 用） |
 | `ipo/ipo.jsonl` | 新股申购清单（`qv.py ipo` / `qvlive/ipo.py`） |
 | `cbdn/events.jsonl` | 转债下修公告事件（cninfo + 东财） |
-| `cbipo/` | 转债申购（打新）历史快照，`fetch_cbipo.py` 生成 |
+| `cbipo/` | 转债申购（打新）历史快照，`tools/fetch_cbipo.py` 生成 |
 | `manifest.json` | 本目录所有文件的校验清单（入库的唯一文件） |
 
 ## 9. 质检口径（`make check`）
@@ -139,11 +139,11 @@ ETF 轮动（`qvstrategies/etf_rot.py`）用 `sh511010` 当现金腿、`sh510300
 
 | 数据 | 本机是否有 | 重建脚本 | 消费方 | 现状 |
 |---|---|---|---|---|
-| `cb/`（可转债） | 有 | `fetch_cb.py`（仓库根目录的一次性脚本，未进 `tools/`） | `qvstrategies/cb_dblow.py` | 能跑，但需先自己拓数据 |
-| `cbdn/`（下修事件） | 无 | `fetch_cbdn.py`（同上） | `cbdn_econ.py` 等根目录脚本 | **未入主流程**，结论在 BRIEF41/44 存档 |
+| `cb/`（可转债） | 有 | `tools/fetch_cb.py`（仓库根目录的一次性脚本，未进 `tools/`） | `qvstrategies/cb_dblow.py` | 能跑，但需先自己拓数据 |
+| `cbdn/`（下修事件） | 无 | `tools/fetch_cbdn.py`（同上） | `_archive/20261211-cleanup/cbdn_econ.py.deprecated` 等根目录脚本 | **未入主流程**，结论在 BRIEF41/44 存档 |
 | `etf/` | 无 | **无**（原本就没写拓取脚本） | `qvstrategies/etf_rot.py`、`qvcore/data.py::load_etf` | 无数据时 `etf_rot` 直接报错，**不可开箱跑** |
 | `lhb/`（龙虎榜） | 无 | **无** | `qvstrategies/lhb.py` | 同上，需自行拓取东财 `RPT_DAILYBILLBOARD_DETAILSNEW` |
-| `div/`（分红） | 无 | `fetch_div.py`（同根目录） | `divlowvol.py`（根目录脚本） | 策略未进 `qvstrategies/`，仅作为 BRIEF32 的探索 |
+| `div/`（分红） | 无 | `tools/fetch_div.py`（同根目录） | `_archive/20261211-cleanup/divlowvol.py.deprecated`（根目录脚本） | 策略未进 `qvstrategies/`，仅作为 BRIEF32 的探索 |
 | `minute/`（5 分钟） | 无 | `replay/fetch.py` | `replay/` 重放、`qvlive/daily.py` | 不参与判决（`SPEC.md` §1.1），无数据不影响 `make bt` |
 
 结论：**主线回测不需要这五类数据**；`cb_dblow` / `etf_rot` / `lhb` 三个模块属于历史实验的

@@ -15,11 +15,13 @@
   python tools/dl_daily.py --force            # 已存在的文件重下
   python tools/dl_daily.py --inc --end 2026-12-10   # 已存在的文件只补最后几天
 
-票池文件（--universe）三种写法都认：
-  ["000001", "600000"]            / {"stocks": [...]}
+票池文件（--universe）几种写法都认：
+  ["000001", "600000"]            / {"stocks": [...]} / {"alive": [...], "delisted": [...]}
   [{"code": "000001"}, ...]
-不指定时用 baostock 全市场 A 股清单（沪深主板/创业板/科创板），并写到
-$QV_DATA/universe.json；--limit 只取前 N 只（小样本试用）。
+不指定时优先读 $QV_DATA/universe_all.json，其次 universe.json；两个都不存在时
+新生成一份「baostock 全市场 A 股清单（**含退市**）」，并同时写 universe_all.json
+（权威，alive/delisted 分开列）与 universe.json（兼容视图，同口径）。
+--limit 只取前 N 只（小样本试用）。
 """
 import argparse
 import csv
@@ -71,8 +73,13 @@ def read_universe(path):
                 raw = raw[k]
                 break
         else:
-            raw = [v for v in raw.values() if isinstance(v, list) and v and isinstance(v[0], (str, dict))]
-            raw = raw[0] if raw else []
+            # universe_all.json 的新写法：alive / delisted 分开列
+            parts = [raw.get(k) for k in ("alive", "delisted") if isinstance(raw.get(k), list)]
+            if parts:
+                raw = [x for part in parts for x in part]
+            else:
+                raw = [v for v in raw.values() if isinstance(v, list) and v and isinstance(v[0], (str, dict))]
+                raw = raw[0] if raw else []
     out = []
     for x in raw:
         code = x.get("code") if isinstance(x, dict) else x
@@ -81,18 +88,74 @@ def read_universe(path):
     return out
 
 
-def bs_universe(day):
-    """baostock 全市场 A 股清单（上市中，按代码排序）。"""
+def _num(code):
+    """sh.600000 / 600000.sh / 600000 → 600000（6 位数字代码）。"""
+    return to_path_code(code).split(".")[0]
+
+
+def bs_stock_basic():
+    """baostock 全市场 A 股基础信息 → (alive, delisted=[(code, out_date)])。
+
+    query_stock_basic 会连退市股一起返回（status=0 或 outDate 非空），
+    这正是治理幸存者偏差要的东西。
+    """
     import baostock as bs
-    rs = bs.query_stock_basic()
-    codes = []
-    while rs.next():
-        code, _name, _ipo, out_date, typ, status = rs.get_row_data()[:6]
-        if typ != "1" or status != "1" or out_date:
-            continue
-        if code.startswith(PREFIX_A):
-            codes.append(code)
-    return sorted(set(codes))
+    ok = bs.login()
+    if ok.error_code != "0":
+        sys.exit(f"baostock 登录失败：{ok.error_msg}")
+    alive, dead = [], []
+    try:
+        rs = bs.query_stock_basic()
+        if rs.error_code != "0":
+            sys.exit(f"query_stock_basic 失败：{rs.error_msg}")
+        while rs.next():
+            code, _name, _ipo, out_date, typ, status = rs.get_row_data()[:6]
+            if typ != "1" or not code.startswith(PREFIX_A):
+                continue
+            if status == "1" and not out_date:
+                alive.append(_num(code))
+            else:
+                dead.append((_num(code), out_date or ""))
+    finally:
+        bs.logout()
+    return sorted(set(alive)), sorted(set(dead))
+
+
+def bs_universe(day=None, include_delisted=True):
+    """全市场 A 股清单（默认含退市，按代码排序）。"""
+    alive, dead = bs_stock_basic()
+    if not include_delisted:
+        return alive
+    return sorted(set(alive) | {c for c, _ in dead})
+
+
+def write_universe(alive, dead, source="baostock.query_stock_basic"):
+    """写两个票池文件（★ 是全量单一口径）：
+
+      data/universe_all.json  {count, alive, delisted, stocks}   ← 权威
+      data/universe.json      {count, stocks, note}              ← 兼容视图，指向全量
+
+    dead 是 [(code, out_date)]。start 给定且 dead 早于它时，仍写进文件（不影响清单完整性），
+    下载端自己决定要不要拉：早于回测起点的退市股拉下来也只有空数据。
+    """
+    alive = sorted(set(alive))
+    dead = sorted(set(dead))
+    allc = sorted(set(alive) | {c for c, _ in dead})
+    gen = time.strftime("%Y-%m-%d %H:%M:%S")
+    DATA.mkdir(parents=True, exist_ok=True)
+    full = {"generated": gen, "source": source, "count": len(allc),
+            "alive": alive, "delisted": [{"code": c, "out_date": d} for c, d in dead],
+            "stocks": allc}
+    (DATA / "universe_all.json").write_text(
+        json.dumps(full, ensure_ascii=False, indent=0), encoding="utf-8")
+    compat = {"generated": gen, "source": source + "（全量，含退市）", "count": len(allc),
+              "note": "与 data/universe_all.json 同口径；权威文件是 universe_all.json",
+              "stocks": allc}
+    (DATA / "universe.json").write_text(
+        json.dumps(compat, ensure_ascii=False, indent=0), encoding="utf-8")
+    print(f"票池：{len(allc)} 只（上市 {len(alive)} + 退市 {len(dead)}）"
+          f" → {DATA / 'universe_all.json'} / universe.json")
+    return allc
 
 
 def write_csv_gz(path, rows):
@@ -293,9 +356,12 @@ def main(argv=None):
     ap.add_argument("--start", default="2019-01-01")
     ap.add_argument("--end", default=time.strftime("%Y-%m-%d"))
     ap.add_argument("--out", default=str(DATA / "all_daily_bs"))
-    ap.add_argument("--universe", default=str(DATA / "universe.json"))
+    ap.add_argument("--universe", default=None,
+                    help="票池文件；不指定时优先 data/universe_all.json，其次 data/universe.json")
     ap.add_argument("--workers", type=int, default=4, help="仅 --src em 生效（baostock 单会话串行）")
     ap.add_argument("--limit", type=int, default=0, help="只下前 N 只（小样本验收用）")
+    ap.add_argument("--all-delisted", action="store_true",
+                    help="连退市早于 --start 的票也拉（默认跳过，它们在本区间内没有数据）")
     ap.add_argument("--src", choices=["baostock", "em"], default="baostock")
     ap.add_argument("--force", action="store_true", help="已存在的文件也重下（优先级高于 --inc）")
     ap.add_argument("--inc", action="store_true",
@@ -304,21 +370,22 @@ def main(argv=None):
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    codes = read_universe(a.universe)
+    uni_path = a.universe
+    if uni_path is None:                      # 默认口径：全量（含退市）
+        for name in ("universe_all.json", "universe.json"):
+            if (DATA / name).exists():
+                uni_path = str(DATA / name)
+                break
+    codes = read_universe(uni_path) if uni_path else None
     if codes is None:
         if a.src != "baostock":
             sys.exit("--src em 需要现成票池：请给 --universe 或先用 baostock 生成")
-        import baostock as bs
-        bs.login()
-        try:
-            codes = bs_universe(a.end)
-        finally:
-            bs.logout()
-        uni = Path(a.universe)
-        uni.parent.mkdir(parents=True, exist_ok=True)
-        uni.write_text(json.dumps({"source": "baostock.query_stock_basic", "stocks": codes},
-                                  ensure_ascii=False, indent=0), encoding="utf-8")
-        print(f"票池：{len(codes)} 只 → {uni}")
+        alive, dead = bs_stock_basic()
+        codes = write_universe(alive, dead)
+        skip = [] if a.all_delisted else [c for c, d in dead if d and d < a.start]
+        if skip:
+            codes = [c for c in codes if c not in set(skip)]
+            print(f"跳过 {len(skip)} 只早于 {a.start} 退市的票（--all-delisted 可全拉）")
     if a.limit:
         codes = codes[:a.limit]
         print(f"小样本：只取前 {len(codes)} 只")

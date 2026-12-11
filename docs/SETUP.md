@@ -31,10 +31,13 @@ make data           # 全量：全市场 A 股日线 + 财务快照
 | 模式 | 内容 | 数据量 | 预计耗时（家用宽带实测口径） |
 |---|---|---|---|
 | `SMALL=1` | 20 只 × 2019-01-01~今天；财务 31 期 | 约 16MB（财务占 14MB） | 3~10 分钟（2026-12-11 从零 clone 实测 3 分 26 秒：日线 20 只 113 秒 + 财务 31 期；网络差时明显更久） |
-| 全量 | 约 5400 只 × 2019-01-01~今天；财务 31 期 | 约 320MB | 8~15 小时（baostock 限速，实测 10~25 秒/只，且不支持并发；财务约 2 分钟） |
+| 全量 | 约 5568 只（含退市）× 2019-01-01~今天；财务 31 期 | 约 320MB | 8~15 小时（baostock 限速，实测 10~25 秒/只，且不支持并发；财务约 2 分钟） |
 
 - 日线写 `data/all_daily_bs/<代码>.csv.gz`，字段与仓库口径一致（不复权，见 `docs/DATA.md`）。
-- 票池写 `data/universe.json`（首次自动生成，约 5000 只；`SMALL=1` 只取前 20 只）。
+- 票池默认读 `data/universe_all.json`（**含退市**，当前 5568 只 = 上市 5224 + 退市 344；`SMALL=1` 只取前 20 只）。
+  文件不存在时首次运行会从 baostock 现场生成，并同时写 `universe_all.json`（权威）与 `universe.json`（兼容视图）。
+  换票池：`make data UNIVERSE=/path/to/list.json`。票池与数据不一致时用 `uv run python tools/rebuild_universe.py` 重建。
+  退市早于 `--start` 的票默认跳过（区间内本来没数据），`--all-delisted` 可以全拉。
 - 已存在的文件默认跳过；要重下加 `--force`：
 - 全量下载建议放后台：`nohup make data > data-download.log 2>&1 &`（baostock 单会话串行，请勿开多进程并发，会互相卡死）。
 
