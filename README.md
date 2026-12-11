@@ -5,7 +5,8 @@
 - 回测只有一个入口：`qv.py run`（别名 `qv.py bt`），所有结论都从它出
 - 成本、复权、撮合、基准、指标写死在一处（`qvcore/core.py`），改就等于改全局口径
 - 每条策略结论都经过**预注册**（先写 BRIEF 固定门槛和搜索空间），不过就结案，不换参数重跑
-- 数据全部可重建：日线 baostock、财务东财、转债/分红/龙虎榜/ETF/5 分钟线各有抓取脚本
+- 数据大部分可重建：日线 baostock、财务东财、转债/分红/5 分钟线有抓取脚本；
+  **ETF 与龙虎榜的数据抓取脚本不在本仓库**（`etf_rot` / `lhb` 需自备数据，见 `docs/DATA.md` §10）
 - 数据入库的只有 `data/manifest.json`（sha256 + 行数 + 日期区间），数据本体 gitignore
 
 ```
@@ -65,7 +66,7 @@ uv run python qv.py bt factor \
 ```
 
 参数见 `docs/METHODS.md` §5-6。结果看 `runs/<时间戳>_factor/summary.json`，
-逐期换仓明细看 `trades.csv`（`signal_date / buy_date / sell_date / replaced / w / gross / cost / net / nav`）。
+逐期换仓明细看 `trades.csv`（`signal_date / buy_date / sell_date / n_pool / picks / replaced / w / gross / cost / net / nav / codes`）。
 
 ## 基线结果（2026-12-11，全量 5454 只，2020-12-01 ~ 2026-12-10）
 
@@ -104,7 +105,7 @@ MaxDD 优于基线、2025–2026 超额为正。
 | 项 | 值 |
 |---|---|
 | Python | 3.13（`.python-version` 固定，由 uv 管理） |
-| 依赖 | numpy 2.1.3 / pandas 2.2.3 / baostock 0.9.4 / requests 2.34.2 / scipy 1.14.1，全部 `==` 锁死 |
+| 依赖 | numpy 2.1.3 / pandas 2.2.3 / baostock 0.9.4 / requests 2.32.5 / scipy 1.14.1，全部 `==` 锁死（`uv.lock`） |
 | 磁盘 | 全量数据约 320MB + 面板缓存约 890MB |
 | 内存 | 全量面板约 2~3GB（5454 × 1900 交易日） |
 
