@@ -1,0 +1,256 @@
+# 量化策略回测规范
+
+版本 `v1.0` ｜ 生效 2026-12-11 ｜ 维护：量化台
+适用范围：本仓库（`$QV_ROOT`）下全部选股类与事件类策略的回测、评估与判决。
+
+---
+
+## 1. 总则
+
+1.1 本项目只承认**一套**策略回测：`qv.py run`（别名 `qv.py bt`）。除此之外的任何试算结果，
+包括参数扫描（`replay/sweep/`）与 5 分钟级重放（`replay/out/`），均**不得用于策略判决**。
+
+1.2 回测结论必须来自**预注册实验**。实验启动前须先写 BRIEF，固定判定门槛与搜索空间；
+执行中不得修改门槛，不得扩大搜索空间。
+
+1.3 未通过实验一律记录为「不通过」并结案，**不得**以更换参数、改变持仓数、缩小子样本等方式重跑求通过。
+
+1.4 任何收益数字须注明是否已扣除交易成本；未扣成本或假设零滑点的结果，不具有效力。
+
+---
+
+## 2. 术语
+
+| 术语 | 定义 |
+|---|---|
+| 策略（strategy） | `qvstrategies/` 下的一个模块，须提供 `run(**kwargs)` |
+| 实验（experiment） | 一次 `qv.py run` 调用及其对应的 BRIEF 与判决 |
+| 合格池（eligible pool） | 当期通过资格条件的全部标的集合 |
+| 名册（roster） | 当期的持仓标的集合，即 `holdings` 指定的数量 |
+| 期（period） | 一个决策日至下一决策日之间的持有区间 |
+| 超额（excess） | 策略收益与基准收益之差 |
+| pp | 百分点（percentage point） |
+
+---
+
+## 3. 数据规范
+
+3.1 行情数据位于 `data/all_daily_bs/`，一只标的一个 `*.csv.gz`，字段为
+`date, open, close, pctChg, isST, tradestatus, volume, turn`。
+
+3.2 基本面数据位于 `data/fin/`；可转债数据位于 `data/cb/`、`data/cbdn/`。
+
+3.3 日线更新顺序为：`daily_tx_inc.py`（主，腾讯批量增量）；失败时回退 `daily_bs_inc.py`（Baostock）。
+Baostock **不得**设置 socket 超时（同一出口 IP 多会话会互踢）。
+
+3.4 回测开始前须确认数据最新交易日，确认方式：
+
+```python
+python3 -c "import sys;sys.path.insert(0, '.');import pandas as pd;\
+from qvstrategies.factor import load_pool;p=load_pool();print(max(df['date'].iloc[-1] for df in p.values()))"
+```
+
+3.5 行情合并缓存为 `~/.cache/qvcache/daily_all_v2.pkl`（约 900 MB）。该文件可重建，重建耗时约 20 秒；
+**不得在无必要的情况下删除**。若缓存文件小于 1 KB，视为损坏，须删除后重建。
+
+---
+
+## 4. 运行环境
+
+4.1 运行前须设置：
+
+```sh
+export QV_ROOT=$(pwd)
+export QV_DATA=$QV_ROOT/data
+cd $QV_ROOT
+```
+
+4.2 `qvcore/core.py` 中 `DATA` 的取值顺序为：环境变量 `QV_DATA` → `QV_ROOT/data` → 历史兜底路径。
+历史兜底路径已失效，因此**手动执行任何脚本时均应显式设置 `QV_DATA`**。
+
+---
+
+## 5. 回测接口
+
+5.1 调用形式：
+
+```sh
+python3 qv.py run <strategy> [--set k=v ...]
+python3 qv.py report [--run runs/<dir>]
+```
+
+5.2 `--set` 的值为 JSON 优先解析：`holdings=50`、`cost=true`、`risk=null` 均为合法写法；可重复指定。
+
+5.3 主策略模块为 `factor.py`，其 `run()` 参数如下：
+
+| 参数 | 取值 | 说明 |
+|---|---|---|
+| `arm` | `size`/`pb`/`pe`/`ps`/`roe`/`gm`/`nm`/`yoy_np`/`vol60`/`mom120`/`mdd60` | 选股因子 |
+| `holdings` | 整数 | 持仓数量，等权 |
+| `rebalance` | `monthly`/`weekly` | 调仓频率 |
+| `risk` | `None`/`trend`/`vol`/`dd` | 组合层风控类型 |
+| `target_vol` | 浮点，默认 0.25 | `risk=vol` 的目标年化波动 |
+| `dd_trigger` | 浮点，默认 0.15 | `risk=dd` 的回撤触发阈值 |
+| `ma_window` | 整数，默认 200 | `risk=trend` 的均线窗口 |
+| `cost` | 布尔 | 是否计交易成本，**回测须为 `true`** |
+| `include_last` | 布尔 | 是否将当前月最后交易日纳入决策点 |
+| `start` / `end` | `YYYY-MM-DD` | 回测区间 |
+
+5.4 其余策略模块：`smallcap`（微盘轮动）、`etf_rot`（ETF 动量）、`fund`（基本面）、
+`lhb`（龙虎榜事件）、`cb_dblow`（转债双低）。
+
+---
+
+## 6. 成本口径（COST-POLICY v1）
+
+6.1 买入成本 4.5 bp（佣金 2.5 bp + 滑点 2 bp）；卖出成本 4.5 bp。
+
+6.2 印花税按卖出日分段：2023-08-28 之前 10 bp，之后 5 bp。
+
+6.3 成本仅对名册变动部分双边计提；存续标的不计成本。
+
+6.4 上述口径为固定值，**不得**在单次实验中调整。调整须以新版本成本政策发布，并重跑全部基线。
+
+---
+
+## 7. 价格与复权口径
+
+7.1 面板 `_panel()` 返回：`codes, OP, AC, RAW, MC, ST, TS, AGE`。
+
+7.2 `OP` / `AC` 为后复权开盘价 / 收盘价，用于计算收益与净值。
+
+7.3 `RAW` 为不复权真实价，**下单价与股数计算必须使用 `RAW`**。使用后复权价计算股数将导致数量错误。
+
+7.4 合格池基本条件：非 ST、正常交易、`RAW >= 1.0`、上市天数 `AGE >= 250`。
+
+---
+
+## 8. 时间口径
+
+8.1 `monthly`：决策点为每个自然月的最后一个交易日；`weekly`：每周最后一个交易日。
+
+8.2 买入时点为决策日的**下一交易日**，以当日收盘价成交。
+
+8.3 卖出时点为下一期买入日。
+
+8.4 当数据最后一日恰为决策日时，该期不生成（`b = S + 1 >= T` 时终止），须待下一交易日数据到位后生成。
+此行为符合「决策日收盘出信号、次日收盘执行」的定义，非缺陷。
+
+---
+
+## 9. 输出规范
+
+9.1 每次运行由 `save_run()` 生成目录 `runs/<YYYYmmdd-HHMM>_<strategy>/`，包含：
+
+| 文件 | 内容 |
+|---|---|
+| `summary.json` | 汇总指标，判决依据 |
+| `trades.csv` | 逐期换仓明细 |
+| `nav.csv` | 净值序列（单列 `nav`，索引为日期） |
+
+9.2 `summary.json` 字段：
+
+```jsonc
+{
+  "strategy": "factor size+trend N=50",
+  "strat":   {"total","cagr","sharpe","maxdd","by_year","period"},
+  "bench":   {"total","cagr","sharpe","maxdd","by_year","period"},
+  "excess_cagr": 0.0,
+  "rebal": 0,
+  "avg_replaced": 0.0
+}
+```
+
+9.3 `trades.csv` 字段：`signal_date, buy_date, sell_date, n_pool, picks, replaced, w, gross, cost, net, nav`。
+
+9.4 指标定义：
+
+- `total` = 末值 / 首值 − 1
+- `cagr` = (1 + total)^(1/年数) − 1
+- `sharpe` = 期收益均值 / 标准差 × √年化周期数（日频 252，月频 12）
+- `maxdd` = min(净值 / 累计最高净值 − 1)
+- `by_year` = 各年度首尾净值比
+
+9.5 基准定义为**当期合格池等权持有**，区间与策略同步，**不扣除成本**。
+因此超额为「扣费后策略 − 未扣费合格池等权」，属保守口径。
+
+9.6 净值只有单行（`strat` 为空）的运行结果视为无效记录，不得引用。
+
+---
+
+## 10. 判定规范
+
+10.1 判定门槛须在 BRIEF 中预先写明，实验执行后不得变更。
+
+10.2 选股类实验门槛（四条全过方为「通过」）：
+
+1. 年化超额 ≥ +5 pp
+2. Sharpe > 1.0
+3. MaxDD 优于当期基线（具体数值由 BRIEF 指定）
+4. 2025—2026 年超额为正
+
+10.3 事件类实验门槛（四条全过方为「通过」）：
+
+1. 单笔平均超额 ≥ +0.30 pp
+2. t 值 ≥ 3.0（按公告日聚类）
+3. 分年度 ≥ 4/6 年为正
+4. 留出期 2025—2026 年为正
+
+10.4 判定结论仅取「通过」或「不通过」。不设「部分通过」「有潜力」等中间结论。
+
+10.5 事后从多个候选参数中择优所得的结果不具效力；如需采纳，须以新 BRIEF 预注册并重跑。
+
+---
+
+## 11. 实验管理
+
+11.1 一项目标对应一份 BRIEF，内容须含：编号、假设、门槛、搜索空间、数据区间、成本口径、预期结论形式。
+
+11.2 同一时间仅允许一个实验在跑；完成并记录后方可启动下一个。
+
+11.3 所有实验及结论按序记录于 `LOOP.md`，格式：编号 / 实验名 / BRIEF 编号 / 结果 / 判定。
+
+11.4 搜索空间须明确列出可变参数及其候选值；未列出的参数一律视为固定。
+
+11.5 回测流程与口径变更须同步更新本文档，并在 `PROGRESS.md` 追加变更记录。
+
+---
+
+## 12. 缺陷清单（验收时逐项核对）
+
+| 现象 | 判定 | 处置 |
+|---|---|---|
+| `IndexError: list index out of range` | 数据路径错误 | 检查 `QV_DATA` |
+| 合格池为 0 / 无持仓 | 缓存损坏或数据缺失 | 检查缓存文件大小；重建 `load_pool()` |
+| `nav.csv` 仅 1 行 | 运行失败，`strat` 为空 | 判为无效记录，不引用 |
+| 最后一期缺失 | 数据末日即决策日 | 正常，待下一交易日 |
+| 与上次结果存在小幅差异 | 数据增量、`end` 不同或缓存新旧 | 先比对 `period` 与数据版本 |
+| 收益显著高于历史水平 | 疑似成本缺失或未来函数 | 核对 `cost=true` 与信号日/买入日顺序 |
+
+---
+
+## 13. 附录：标准执行序列
+
+```sh
+export QV_ROOT=$(pwd) QV_DATA=$QV_ROOT/data
+cd $QV_ROOT
+
+# 1. 更新数据
+python3 daily_tx_inc.py || python3 daily_bs_inc.py
+
+# 2. 确认最新交易日
+python3 -c "import sys;sys.path.insert(0, '.');\
+from qvstrategies.factor import load_pool;p=load_pool();\
+print(max(df['date'].iloc[-1] for df in p.values()))"
+
+# 3. 预注册（先写 BRIEF，含门槛与搜索空间）
+
+# 4. 执行
+python3 qv.py run factor --set arm=size --set risk=trend --set holdings=50 \
+        --set cost=true --set start=2020-12-01 --set end=2026-12-10
+
+# 5. 查看结果
+python3 qv.py report
+
+# 6. 按门槛逐条判定，记录至 LOOP.md
+```

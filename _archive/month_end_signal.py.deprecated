@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""月末出信号 —— combo 50/50 的「出名单」这一步。
+
+背景（原来这里是空的）：
+combo 的执行口径是「月末最后交易日收盘出信号 → 下一交易日收盘执行」。
+`sim-x-combo` 那个 tick 只负责照着 `paper/combo-plan.json` 下单，
+**没有任何定时器负责生成 plan**。也就是说 11-30 收盘后没人跑 combo_live.py，
+plan 就一直停在上一期，tick 以为没有新信号，一个月不动。
+
+为什么等跨月再判：
+跨月之后，行情数据里最新的那个交易日，就必然是「上个月的月末交易日」。
+这样不用自己维护交易日历，也不会被节假日（比如 10-01 休市）骗。
+
+跑法（timer 挂 Mon-Fri 09:15，开盘前）：
+    python3 month_end_signal.py            # 该出就出，不该出打印原因退出
+    python3 month_end_signal.py --dry      # 只判定，不写任何文件
+    python3 month_end_signal.py --asof 2026-11-30   # 手动指定信号日（补跑）
+"""
+import json
+import os
+import subprocess
+import sys
+from datetime import date, datetime
+from pathlib import Path
+
+QUANT = Path("/root/quant")
+PLAN = QUANT / "paper" / "combo-plan.json"
+CAL_FILE = QUANT / "data" / "all_daily_bs" / "000001.sz.csv.gz"
+LOG = QUANT / "reports" / "month-signal.log"
+
+ENV = dict(os.environ)
+ENV["QV_ROOT"] = str(QUANT)
+ENV["QV_DATA"] = str(QUANT / "data")
+
+
+def log(msg):
+    line = "[%s] %s" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg)
+    print(line, flush=True)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def last_trade_date():
+    """数据里最新的交易日。随便挑几只主板票的 csv.gz 尾部取最大，够用且快。"""
+    import gzip
+    probe = ["000001.sz", "600000.sh", "600519.sh", "000002.sz"]
+    best = None
+    for code in probe:
+        p = CAL_FILE.parent / (code + ".csv.gz")
+        if not p.exists():
+            continue
+        with gzip.open(p, "rt", encoding="utf-8", errors="ignore") as f:
+            rows = [r for r in f.read().splitlines() if r and not r.startswith("date")]
+        if not rows:
+            continue
+        d = date.fromisoformat(rows[-1].split(",")[0])
+        if best is None or d > best:
+            best = d
+    if best is None:
+        raise RuntimeError("读不到任何日线文件，检查 %s" % CAL_FILE.parent)
+    return best
+
+
+def plan_signal():
+    """现有 plan 的信号日（两腿取 size 腿，两个本来必须同一天）。"""
+    try:
+        d = json.loads(PLAN.read_text(encoding="utf-8"))
+        return str((d["legs"].get("size_trend") or {}).get("signal_date") or "")
+    except Exception:
+        return ""
+
+
+def main():
+    dry = "--dry" in sys.argv
+    asof = None
+    if "--asof" in sys.argv:
+        asof = sys.argv[sys.argv.index("--asof") + 1]
+
+    today = date.today()
+    L = date.fromisoformat(asof) if asof else last_trade_date()
+    cur = plan_signal()
+
+    log("数据最新交易日 %s ｜ 今天是 %s ｜ plan 信号日 %s" % (L, today, cur or "(无)"))
+
+    # 同一期就不重复出
+    if cur == L.isoformat():
+        log("plan 已是最新（%s），跳过" % cur)
+        return 0
+
+    # 没跨月 = 上个月还没走完，等
+    if not asof:
+        same_month = (L.year, L.month) == (today.year, today.month)
+        newer = (today.year, today.month) > (L.year, L.month)
+        if same_month:
+            log("上月未走完（最新数据还在 %s-%02d），等跨月" % (L.year, L.month))
+            return 0
+        if not newer:
+            log("数据日期比今天还新？L=%s today=%s，异常，跳过" % (L, today))
+            return 1
+        # 跨了不止一个月 = 数据停更或漏跑过，仍然照最新一期出，但要说清楚
+        gap = (today.year - L.year) * 12 + (today.month - L.month)
+        if gap > 1:
+            log("注意：数据最新日落后 %d 个月，按 %s 这一期补出" % (gap - 1, L))
+
+    if dry:
+        log("[dry] 会跑 combo_live.py --asof %s" % L)
+        return 0
+
+    # 备份现有 plan，出问题能回滚
+    if PLAN.exists():
+        bak = PLAN.with_suffix(".json.bak.%s" % datetime.now().strftime("%m%d-%H%M%S"))
+        bak.write_bytes(PLAN.read_bytes())
+        log("已备份 %s" % bak.name)
+
+    code = ("import sys; sys.path.insert(0, %r)\n"
+            "import combo_live, mk_rebal\n"
+            "combo_live.main(asof=%r)\n"
+            "mk_rebal.main()\n" % (str(QUANT), L.isoformat()))
+    r = subprocess.run(["/usr/bin/python3", "-c", code], cwd=str(QUANT), env=ENV,
+                       capture_output=True, text=True, timeout=1500)
+    out = (r.stdout or "").strip()
+    err = (r.stderr or "").strip()
+    log("combo_live 退出码 %s" % r.returncode)
+    if out:
+        log("stdout 尾: " + out[-500:].replace("\n", " / "))
+    if r.returncode != 0:
+        log("失败: " + (err[-800:] or "(无 stderr)"))
+        notify("【月末信号】生成失败", err[-600:])
+        return 1
+
+    new = plan_signal()
+    log("新 plan 信号日 %s" % (new or "(仍为空)"))
+    if new != L.isoformat():
+        log("警告：plan 信号日没对上 %s" % L)
+        notify("【月末信号】信号日对不上", "期望 %s，实际 %s" % (L, new))
+        return 1
+
+    summary = plan_brief()
+    log("OK " + summary)
+    notify("【月末信号】%s 名单已出" % L, summary)
+    return 0
+
+
+def plan_brief():
+    """给会话投一条简报：两腿各买几只、要花多少、够不够。"""
+    d = json.loads(PLAN.read_text(encoding="utf-8"))
+    L = d.get("legs") or {}
+    a = L.get("size_trend") or {}
+    b = L.get("div_lowvol") or {}
+    return ("w_trend=%.0f ｜ size 腿 %d 只 下单 %.0f ｜ 红利腿 %d 只 下单 %.0f"
+            " ｜ 两腿合计 %.0f / 可用 %.0f ｜ 余 %.0f ｜ 执行日 %s" % (
+                float(a.get("w_trend") or 0),
+                len(a.get("orders") or []), float(a.get("used") or 0),
+                len(b.get("orders") or []), float(b.get("used") or 0),
+                float(a.get("used") or 0) + float(b.get("used") or 0),
+                float(d.get("base") or 0),
+                float(d.get("cash_left") or 0),
+                (a.get("exec_date") or b.get("exec_date") or "-")))
+
+
+def notify(title, body):
+    """失败/成功都投一条到会话（deliver 自己会做幂等和重试）。"""
+    try:
+        sys.path.insert(0, "/root/amcp")
+        from deliver import deliver
+        deliver("rebal", date.today().isoformat() + "-" + title[-4:],
+                title + "\n" + body + "\n（看一眼就行，不用回）")
+    except Exception as e:  # 投递失败不能影响出信号本身
+        log("投递失败: %r" % (e,))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

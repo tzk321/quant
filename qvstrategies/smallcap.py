@@ -1,0 +1,184 @@
+"""smallcap：微盘轮动（预注册规格，保留作对照）。
+
+规则：
+- 池：文件名 60/00 开头（含 .sz/.sh）；剔 ST、上市<60 交易日、当日停牌、不复权收盘<1、turn<=0
+- 信号：每月最后一个交易日，按流通市值 close*volume*100/turn 升序取 N 只
+- 成交：次月首个交易日开盘买入，下个调仓日的次一交易日开盘卖出；期末按最后一天收盘 MTM
+- 成本：COST-POLICY v1（留存不收费，只对名册变动收双边）
+- 基准：同池等权（同过滤），期内日频再平衡，零成本
+"""
+import glob
+import os
+
+import numpy as np
+import pandas as pd
+
+from qvcore.core import DATA, period_cost, metrics
+
+DAILY = DATA / "all_daily_bs"
+
+
+def _load_code(path):
+    d = pd.read_csv(path, parse_dates=["date"])
+    if d.empty:
+        return None
+    d = d.sort_values("date").reset_index(drop=True)
+    d["fac"] = (1 + d["pctChg"].fillna(0) / 100).cumprod() / d["close"]
+    d["ao"] = d["open"] * d["fac"]
+    d["ac"] = d["close"] * d["fac"]
+    d["age"] = np.arange(len(d))
+    return d
+
+
+def load_pool(limit=None):
+    out = {}
+    for f in sorted(glob.glob(str(DAILY / "*.csv.gz"))):
+        base = os.path.basename(f).split(".")[0]
+        if not (base.startswith("60") or base.startswith("00")):
+            continue
+        d = _load_code(f)
+        if d is not None:
+            out[base] = d
+        if limit and len(out) >= limit:
+            break
+    return out
+
+
+def _panel(pool, cal):
+    pos = {d: i for i, d in enumerate(cal)}
+    codes = sorted(pool)
+    T, N = len(cal), len(codes)
+    OP = np.full((T, N), np.nan, np.float32)
+    AC = np.full((T, N), np.nan, np.float32)
+    MC = np.full((T, N), np.nan, np.float32)
+    RAW = np.full((T, N), np.nan, np.float32)
+    ST = np.zeros((T, N), np.int8)
+    TS = np.zeros((T, N), np.int8)
+    AGE = np.zeros((T, N), np.int32)
+    for j, c in enumerate(codes):
+        d = pool[c]
+        p = d["date"].map(pos).to_numpy()
+        ok = ~pd.isna(p)
+        if not ok.any():
+            continue
+        pp = p[ok].astype(np.int64)
+        d = d.loc[ok]
+        OP[pp, j] = d["ao"].to_numpy()
+        AC[pp, j] = d["ac"].to_numpy()
+        RAW[pp, j] = d["close"].to_numpy()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            MC[pp, j] = (d["close"].to_numpy() * d["volume"].to_numpy() * 100.0
+                         / pd.to_numeric(d["turn"], errors="coerce").to_numpy())
+        ST[pp, j] = pd.to_numeric(d["isST"], errors="coerce").fillna(1).to_numpy().astype(np.int8)
+        TS[pp, j] = pd.to_numeric(d["tradestatus"], errors="coerce").fillna(0).to_numpy().astype(np.int8)
+        AGE[pp, j] = d["age"].to_numpy()
+    MC[~np.isfinite(MC)] = np.nan
+    MC[MC <= 0] = np.nan
+    return codes, OP, AC, MC, RAW, ST, TS, AGE
+
+
+def _run_path(AC, lo, hi, cols, entry):
+    seg = AC[lo:hi + 1][:, cols].astype(np.float64) / entry[None, :]
+    v = np.nanmean(seg, axis=1)
+    return np.where(np.isfinite(v), v, np.nan)
+
+
+def run(holdings=20, start="2020-12-01", end="2026-12-04", cost=True):
+    pool = load_pool()
+    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    cal = pd.DatetimeIndex(sorted({d for df in pool.values()
+                                   for d in df["date"] if start <= d <= end}))
+    codes, OP, AC, MC, RAW, ST, TS, AGE = _panel(pool, cal)
+    T = len(cal)
+    me = pd.Series(cal, index=cal).groupby([cal.year, cal.month]).last().values
+    me = [pd.Timestamp(x) for x in me]
+    pos = {d: i for i, d in enumerate(cal)}
+
+    nav_level = bench_level = 1.0
+    nav_pts = [(cal[0], 1.0)]
+    bench_pts = [(cal[0], 1.0)]
+    prev = []
+    rows = []
+    for k, d in enumerate(me[:-1]):
+        s = pos[d]
+        nxt = pos[me[k + 1]]
+        b = s + 1
+        if b >= T:
+            break
+        x = nxt + 1
+        partial = x >= T
+        if partial:
+            x = T - 1
+        sell_day = cal[x]
+
+        elig = (np.isfinite(MC[s]) & (ST[s] == 0) & (TS[s] == 1)
+                & (RAW[s] >= 1.0) & (AGE[s] >= 60))
+        idx = np.flatnonzero(elig)
+        if idx.size < holdings:
+            continue
+        order = idx[np.argsort(MC[s, idx], kind="stable")][:holdings]
+        entry = OP[b, order].astype(np.float64)
+        ok = np.isfinite(entry) & (entry > 0)
+        cols = order[ok]
+        ent = entry[ok]
+        if not len(cols):
+            continue
+        exitp = AC[x, cols].astype(np.float64) if partial else OP[x, cols].astype(np.float64)
+        bad = ~np.isfinite(exitp)
+        if bad.any():
+            exitp[bad] = AC[x, cols[bad]].astype(np.float64)
+        bad = ~np.isfinite(exitp)
+        if bad.any():
+            exitp[bad] = ent[bad]
+
+        # 策略期内日频路径
+        vp = _run_path(AC, b, x, cols, ent)
+        for i, t in enumerate(range(b, x + 1)):
+            if np.isfinite(vp[i]):
+                nav_pts.append((cal[t], nav_level * float(vp[i])))
+
+        gross = float(np.mean(exitp / ent - 1))
+        replaced = 1.0 if not prev else len(set(cols.tolist()) - set(prev)) / len(cols)
+        c_ = period_cost(replaced, sell_day, first=(k == 0)) if cost else 0.0
+        net = gross - c_
+        nav_level *= 1 + net
+        nav_pts[-1] = (sell_day, nav_level)
+
+        # 基准：同池等权，期内日频
+        eb = OP[b, idx].astype(np.float64)
+        bok = np.isfinite(eb) & (eb > 0)
+        idb, eb = idx[bok], eb[bok]
+        if len(idb):
+            vb = _run_path(AC, b, x, idb, eb)
+            exb = AC[x, idb].astype(np.float64) if partial else OP[x, idb].astype(np.float64)
+            badb = ~np.isfinite(exb)
+            if badb.any():
+                exb[badb] = AC[x, idb[badb]].astype(np.float64)
+            badb = ~np.isfinite(exb)
+            if badb.any():
+                exb[badb] = eb[badb]
+            bgross = float(np.mean(exb / eb - 1))
+            for i, t in enumerate(range(b, x + 1)):
+                if np.isfinite(vb[i]):
+                    bench_pts.append((cal[t], bench_level * float(vb[i])))
+            bench_level *= 1 + bgross
+            bench_pts[-1] = (sell_day, bench_level)
+
+        rows.append({"signal_date": d.date(), "buy_date": cal[b].date(), "sell_date": sell_day.date(),
+                     "n_pool": int(idx.size), "picks": len(cols), "replaced": round(replaced, 3),
+                     "gross": round(gross, 5), "cost": round(c_, 6), "net": round(net, 5),
+                     "nav": round(nav_level, 5)})
+        prev = cols.tolist()
+
+    nav_s = pd.Series(dict(nav_pts))
+    nav_s = nav_s[~nav_s.index.duplicated(keep="last")]
+    bench_s = pd.Series(dict(bench_pts))
+    bench_s = bench_s[~bench_s.index.duplicated(keep="last")]
+    m = metrics(nav_s, "D")
+    mb = metrics(bench_s, "D") if len(bench_s) > 2 else {}
+    tr = pd.DataFrame(rows)
+    summary = {"strategy": f"smallcap N={holdings}", "holdings": holdings,
+               "strat": m, "bench": mb,
+               "excess_cagr": round(m.get("cagr", 0) - mb.get("cagr", 0), 4),
+               "rebal": len(tr), "avg_replaced": round(tr["replaced"].mean(), 3) if len(tr) else 0}
+    return summary, tr, nav_s

@@ -1,0 +1,23 @@
+# 数据与产物（可重建，不入库）
+data/*
+!data/manifest.json
+!data/.gitkeep
+runs/
+reports/
+paper/
+_archive/*.bak
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# 本地产物
+*.log
+*.csv
+*.tgz
+*.html
+!docs/**/*.html
