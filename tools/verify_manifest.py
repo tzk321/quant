@@ -30,7 +30,11 @@ SKIP_SUFFIX = (".log", ".tmp", ".bak", ".done", ".pyc")
 SKIP_NAMES = {"manifest.json", ".DS_Store"}
 EXPECT_HEADER = {
     "all_daily_bs": "date,code,open,high,low,close,preclose,volume,amount,turn,tradestatus,pctChg,isST",
+    "fin": ("SECURITY_CODE,SECURITY_NAME_ABBR,REPORTDATE,NOTICE_DATE,QDATE,BASIC_EPS,BPS,"
+            "WEIGHTAVG_ROE,PARENT_NETPROFIT,TOTAL_OPERATE_INCOME,XSMLL,YSTZ,SJLTZ,ISNEW"),
 }
+# 时间序列（只增不减，行数/末日可以判截断）；fin 是横截面快照，行数会随退市/更正变化，只比 sha
+SERIES_PREFIX = ("all_daily_bs/", "cb/day/", "etf/", "lhb/", "minute/", "div/", "ipo/", "cbdn/")
 GAP_DAYS = 30
 
 
@@ -84,8 +88,7 @@ def scan(p: Path, data: Path):
                     if line.lstrip().startswith('{"date"'):
                         dates.append(line[line.find(":") + 2:][:10])
                 last = line
-            if rel.startswith("all_daily_bs/"):
-                entry["head"] = head.strip()
+            entry["head"] = head.strip()
             entry["n"] = lines
         if dates:
             entry["a"], entry["b"] = dates[0], dates[-1]
@@ -99,11 +102,11 @@ def build(data: Path, out: Path, excludes=()):
     for i, p in enumerate(iter_data_files(data, excludes), 1):
         e = scan(p, data)
         e.pop("_dates", None)
+        e.pop("head", None)      # 表头是常量，校验时现读，不占清单体积
         files[str(p.relative_to(data))] = e
         if i % 1000 == 0:
             print(f"  {i} 个文件… {time.time() - t0:.0f}s", flush=True)
     man = {"generated": time.strftime("%Y-%m-%d %H:%M:%S"),
-           "data_root": str(data),
            "count": len(files), "exclude": list(excludes), "files": files}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(man, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -144,18 +147,24 @@ def check(data: Path, man_path: Path, strict=False, list_missing=0):
         except Exception as ex:                     # 坏文件
             errors.append(f"{k}: 读不了（{type(ex).__name__}: {ex}）")
             continue
+        series = k.startswith(SERIES_PREFIX)
+        trunc = False
         if e:
-            if now["n"] < e["n"]:
+            if series and now["n"] < e["n"]:
                 errors.append(f"{k}: 截断，行数 {now['n']} < 清单 {e['n']}")
-            if e.get("b") and now.get("b") and now["b"] < e["b"]:
+                trunc = True
+            if series and e.get("b") and now.get("b") and now["b"] < e["b"]:
                 errors.append(f"{k}: 末日回退，{now['b']} < 清单 {e['b']}")
-            if now["sha256"] != e["sha256"] and not (now["n"] < e["n"] or (e.get("b") and now.get("b") and now["b"] < e["b"])):
+                trunc = True
+            if now["sha256"] != e["sha256"] and not trunc:
                 changes.append(k)
-        if k.startswith("all_daily_bs/"):
+        top = k.split("/")[0]
+        if top in EXPECT_HEADER:
             hdr = now.get("head", "")
-            exp = EXPECT_HEADER["all_daily_bs"]
+            exp = EXPECT_HEADER[top]
             if hdr != exp:
                 errors.append(f"{k}: 表头不符（{hdr[:40]}… ≠ {exp[:40]}…）")
+        if k.startswith("all_daily_bs/"):
             ds = now.get("_dates")
             if ds is not None:
                 if len(ds) != len(set(ds)):
@@ -170,7 +179,7 @@ def check(data: Path, man_path: Path, strict=False, list_missing=0):
                         errors.append(f"{k}: 日期格式坏 {ds[i]!r}")
                         break
                     if (d1 - d0) / 86400 > GAP_DAYS:
-                        gaps.append(f"{k}: {ds[i - 1]} → {ds[i]}（{int((d1 - d0) / 86400)} 天）")
+                        gaps.append(f"{k}: {ds[i - 1]} → {ds[i]}（{(d1 - d0) / 86400:.0f} 天）")
                         break
 
     if extra:

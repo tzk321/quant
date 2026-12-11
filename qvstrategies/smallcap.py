@@ -83,9 +83,10 @@ def _run_path(AC, lo, hi, cols, entry):
     return np.where(np.isfinite(v), v, np.nan)
 
 
-def run(holdings=20, start="2020-12-01", end="2026-12-04", cost=True):
+def run(holdings=20, start="2020-12-01", end=None, cost=True):
     pool = load_pool()
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    start = pd.Timestamp(start)
+    end = pd.Timestamp(end) if end else max(df["date"].max() for df in pool.values())
     cal = pd.DatetimeIndex(sorted({d for df in pool.values()
                                    for d in df["date"] if start <= d <= end}))
     codes, OP, AC, MC, RAW, ST, TS, AGE = _panel(pool, cal)

@@ -4,7 +4,7 @@
 
 ```bash
 make setup          # uv sync：建 .venv、锁版本装依赖
-make data SMALL=1   # 小样本：前 20 只日线 + 全市场财务快照（约 1~2 分钟）
+make data SMALL=1   # 小样本：前 20 只日线 + 全市场财务快照（约 6~10 分钟 / 17MB）
 make check          # 数据质检：缺失 / 截断 / 日期不连续
 make bt             # 基线回测 → runs/<时间戳>_smallcap/summary.json
 ```

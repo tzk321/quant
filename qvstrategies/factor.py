@@ -56,7 +56,9 @@ def _load_one(path):
 
 def load_pool(force=False):
     CACHE.mkdir(parents=True, exist_ok=True)
-    pk = CACHE / "daily_all_v3.pkl"
+    import hashlib
+    tag = hashlib.md5(str(DATA).encode()).hexdigest()[:8]   # 不同 QV_DATA 不共用缓存
+    pk = CACHE / f"daily_all_v3_{tag}.pkl"
     if pk.exists() and not force:
         try:
             with open(pk, "rb") as f:
@@ -235,12 +237,13 @@ def build_scores(arm, S, factors):
     return _winsor(factors[arm][S].astype(np.float64))
 
 
-def run(arm="pb", holdings=50, start="2020-12-01", end="2026-12-04", cost=True,
+def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
         risk=None, target_vol=0.25, dd_trigger=0.15, ma_window=200, include_last=False,
         rebalance="monthly"):
     pool = load_pool()
     fin = load_fin()
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    start = pd.Timestamp(start)
+    end = pd.Timestamp(end) if end else max(df["date"].max() for df in pool.values())
     cal = pd.DatetimeIndex(sorted({d for df in pool.values()
                                    for d in df["date"] if start <= d <= end}))
     codes, OP, AC, RAW, MC, ST, TS, AGE = _panel(pool, cal)

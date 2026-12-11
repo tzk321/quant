@@ -14,7 +14,9 @@ ifeq ($(SMALL),1)
   HOLDINGS ?= 5
 else
   LIMIT := 0
-  HOLDINGS ?= 50
+  # 持仓数按数据量自适应：≥150 只票用 N=50，小样本自动降到 N/3（最少 3）
+  N_DATA := $(words $(wildcard $(DATA)/all_daily_bs/*.csv.gz))
+  HOLDINGS ?= $(shell n=$(N_DATA); if [ $$n -ge 150 ]; then echo 50; elif [ $$n -lt 9 ]; then echo 3; else echo $$((n/3)); fi)
 endif
 SET ?=
 STRICT_FLAG := $(if $(STRICT),--strict,)

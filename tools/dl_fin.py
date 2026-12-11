@@ -48,20 +48,34 @@ def get(url, params, timeout=20):
             time.sleep(1.5 * (i + 1))
 
 
-def fetch_period(report_date, page_size=500):
-    rows, page, pages = [], 1, 1
-    while page <= pages:
-        d = get(URL, {
-            "reportName": "RPT_LICO_FN_CPD", "columns": "ALL",
-            "filter": f"(REPORTDATE='{report_date}')",
-            "pageSize": page_size, "pageNumber": page,
-            "sortColumns": "SECURITY_CODE", "sortTypes": "1",
-        })
-        res = d.get("result") or {}
+def _page(report_date, page, page_size=500):
+    d = get(URL, {
+        "reportName": "RPT_LICO_FN_CPD", "columns": "ALL",
+        "filter": f"(REPORTDATE='{report_date}')",
+        "pageSize": page_size, "pageNumber": page,
+        "sortColumns": "SECURITY_CODE", "sortTypes": "1",
+    })
+    res = d.get("result") or {}
+    try:
         pages = int(res.get("pages") or 0)
-        for r in res.get("data") or []:
+    except (TypeError, ValueError):
+        pages = 0
+    return pages, res.get("data") or []
+
+
+def fetch_period(report_date, page_size=500, workers=6):
+    """单接口每页最多 500 行，按页并发拉（先探总页数）。"""
+    from concurrent.futures import ThreadPoolExecutor
+    rows = []
+    pages, first = _page(report_date, 1, page_size)
+    batch = [first]
+    if pages > 1:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            batch += list(ex.map(lambda i: _page(report_date, i, page_size)[1],
+                                 range(2, pages + 1)))
+    for part in batch:
+        for r in part:
             rows.append([str(r.get(k, "") if r.get(k) is not None else "") for k in FIELDS])
-        page += 1
     # 代码补零到 6 位
     for r in rows:
         r[0] = str(r[0]).zfill(6)

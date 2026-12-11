@@ -1,6 +1,6 @@
 """统一数据层：日线面板、ETF、分钟、日历。
 
-只读 DATA（默认 ~/shit-projects/quant-v2/data），不写、不改。
+只读 DATA（默认 $QV_ROOT/data，可用 QV_DATA 覆盖），不写、不改。
 所有策略从这里拿数据，禁止各自 glob 一套。
 """
 import glob

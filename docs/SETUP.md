@@ -30,12 +30,13 @@ make data           # 全量：全市场 A 股日线 + 财务快照
 
 | 模式 | 内容 | 数据量 | 预计耗时（家用宽带实测口径） |
 |---|---|---|---|
-| `SMALL=1` | 20 只 × 2019-01-01~今天；财务 31 期 | 约 1~2MB | 1~3 分钟（财务 31 次请求占大头） |
-| 全量 | 约 5400 只 × 2019-01-01~今天；财务 31 期 | 约 320MB | 3~6 小时（baostock 单会话串行，约 1~2 只/秒） |
+| `SMALL=1` | 20 只 × 2019-01-01~今天；财务 31 期 | 约 17MB（财务占 14MB） | 6~10 分钟（实测 8 分 05 秒：日线 20 只约 5~7 分钟 + 财务 31 期约 2 分钟） |
+| 全量 | 约 5400 只 × 2019-01-01~今天；财务 31 期 | 约 320MB | 8~15 小时（baostock 限速，实测 10~25 秒/只，且不支持并发；财务约 2 分钟） |
 
 - 日线写 `data/all_daily_bs/<代码>.csv.gz`，字段与仓库口径一致（不复权，见 `docs/DATA.md`）。
 - 票池写 `data/universe.json`（首次自动生成，约 5000 只；`SMALL=1` 只取前 20 只）。
 - 已存在的文件默认跳过；要重下加 `--force`：
+- 全量下载建议放后台：`nohup make data > data-download.log 2>&1 &`（baostock 单会话串行，请勿开多进程并发，会互相卡死）。
 
 ```bash
 uv run python tools/dl_daily.py --start 2019-01-01 --limit 20 --force
@@ -64,7 +65,7 @@ make check STRICT=1   # 全量数据时用：缺任何文件都算失败
 ## 4. 跑基线回测
 
 ```bash
-make bt                                  # smallcap，N=5（SMALL 数据）/ N=50（全量）
+make bt                                  # smallcap；持仓数按数据量自适应（小样本 N/3，≥150 只用 50）
 make bt STRAT=factor SET="--set arm=pb"  # 因子回测（需要 fin/ 数据）
 make bt SET="--set start=2024-01-01 --set end=2026-12-04"
 ```

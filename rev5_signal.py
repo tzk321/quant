@@ -23,7 +23,8 @@ import numpy as np
 QV = str(ROOT)
 DATA = DATA_DIR
 CACHE = CACHE_DIR
-PK = CACHE / "daily_all_v3.pkl"
+import hashlib as _hl
+PK = CACHE / f"daily_all_v3_{_hl.md5(str(DATA).encode()).hexdigest()[:8]}.pkl"
 OUT = PAPER / "rev5-picks.json"
 
 N = 10
