@@ -38,7 +38,9 @@
 注意：
 
 - 文件里没有退市/停牌日行；某只票的 `date` 区间短于全市场日历属正常（新股、退市、长期停牌）。
-- 市值因子用 `close × volume × 100 / turn` 反推（`turn` 为 0 或空时置 NaN），依赖 `turn` 的准确性。
+- 市值因子用 `close × volume / turn` 反推（`volume` 单位=股、`turn` 单位=%，结果是元），
+  `turn` 为 0 或空时置 NaN。自检口径：`000001.sz` 2026-12-10 → 12.09 × 1.1268e8 / 0.5807% ≈ 2345 亿，
+  与平安银行流通市值吻合。
 - 备用后端 `--src em`（东财 push2his，前复权）没有 `turn`/`isST`/`tradestatus`，`volume` 已从「手」换算成股；口径不同，**不要用于因子回测**。
 
 ## 2. `fin/<报告期>.csv.gz` — 财务快照（因子回测）
@@ -105,12 +107,14 @@ ETF 轮动（`qvstrategies/etf_rot.py`）用 `sh511010` 当现金腿、`sh510300
 
 | 路径 | 内容 |
 |---|---|
-| `universe.json` | 票池（`{"source": "...", "stocks": [...]}`），`tools/dl_daily.py` 首次生成 |
-| `index-000300.json` | 沪深 300 历史成分/权重快照 |
-| `industry.json` | 行业分类快照 |
-| `repo/gc001.csv` | 国债逆回购 GC001 日利率（现金计息口径） |
+| `universe.json` | 当前票池，`{"generated","selection_date","rule","source","count","stocks"}`。无此文件时 `tools/dl_daily.py` 首次运行会从 baostock 生成（全 A 股约 5200 只，`stocks` 为 6 位代码字符串） |
+| `universe_all.json` | 上次全市场快照（5454 只，`{"generated","selection_date","source","count","stocks"}`），用于核对退市票口径 |
+| `index-000300.json` | 沪深 300 历史成分/权重快照（本地未放入库数据，缺失时不用它能跑） |
+| `industry.json` | 行业分类快照（同上，本地未放） |
+| `repo/gc001.csv` | 国债逆回购 GC001 日利率（现金计息口径，`cash_repo.py` 用） |
 | `ipo/ipo.jsonl` | 新股申购清单（`qv.py ipo` / `qvlive/ipo.py`） |
 | `cbdn/events.jsonl` | 转债下修公告事件（cninfo + 东财） |
+| `cbipo/` | 转债申购（打新）历史快照，`fetch_cbipo.py` 生成 |
 | `manifest.json` | 本目录所有文件的校验清单（入库的唯一文件） |
 
 ## 9. 质检口径（`make check`）
@@ -124,3 +128,24 @@ ETF 轮动（`qvstrategies/etf_rot.py`）用 `sh511010` 当现金腿、`sh510300
 5. **缺失**：清单里有、本地没有（`STRICT=1` 时算失败）。
 
 清单重建：`uv run python tools/verify_manifest.py --write`（扫描 `$QV_DATA`，写回 `data/manifest.json`）。
+
+---
+
+## 10. 辅助数据的现状（谁能开箱跑，谁不能）
+
+`.gitignore` 忽略了 `data/*`，所以 clone 下来的仓库**只有 `data/manifest.json`**。回测主线
+（`make bt` → `smallcap` / `factor`）只需 `all_daily_bs/` + `fin/`，这两个能用 `make data` 重建。
+其余五类辅助数据与实际状态如下：
+
+| 数据 | 本机是否有 | 重建脚本 | 消费方 | 现状 |
+|---|---|---|---|---|
+| `cb/`（可转债） | 有 | `fetch_cb.py`（仓库根目录的一次性脚本，未进 `tools/`） | `qvstrategies/cb_dblow.py` | 能跑，但需先自己拓数据 |
+| `cbdn/`（下修事件） | 无 | `fetch_cbdn.py`（同上） | `cbdn_econ.py` 等根目录脚本 | **未入主流程**，结论在 BRIEF41/44 存档 |
+| `etf/` | 无 | **无**（原本就没写拓取脚本） | `qvstrategies/etf_rot.py`、`qvcore/data.py::load_etf` | 无数据时 `etf_rot` 直接报错，**不可开箱跑** |
+| `lhb/`（龙虎榜） | 无 | **无** | `qvstrategies/lhb.py` | 同上，需自行拓取东财 `RPT_DAILYBILLBOARD_DETAILSNEW` |
+| `div/`（分红） | 无 | `fetch_div.py`（同根目录） | `divlowvol.py`（根目录脚本） | 策略未进 `qvstrategies/`，仅作为 BRIEF32 的探索 |
+| `minute/`（5 分钟） | 无 | `replay/fetch.py` | `replay/` 重放、`qvlive/daily.py` | 不参与判决（`SPEC.md` §1.1），无数据不影响 `make bt` |
+
+结论：**主线回测不需要这五类数据**；`cb_dblow` / `etf_rot` / `lhb` 三个模块属于历史实验的
+保留代码，文档里标注了口径，但不保证开箱可跑。要严格复现这些实验，得先把对应数据拓下来
+并把根目录的一次性脚本提进 `tools/`（待办，不是现状）。

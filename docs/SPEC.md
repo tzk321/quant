@@ -35,29 +35,35 @@
 
 ## 3. 数据规范
 
-3.1 行情数据位于 `data/all_daily_bs/`，一只标的一个 `*.csv.gz`，字段为
-`date, open, close, pctChg, isST, tradestatus, volume, turn`。
+3.1 行情数据位于 `data/all_daily_bs/`，一只标的一个 `*.csv.gz`，13 列全字段为
+`date, code, open, high, low, close, preclose, volume, amount, turn, tradestatus, pctChg, isST`
+（不复权，口径见 `docs/DATA.md` §1）。`tradestatus` 在仓库数据里恒为 1（停牌日不入文件）。
 
 3.2 基本面数据位于 `data/fin/`；可转债数据位于 `data/cb/`、`data/cbdn/`。
 
-3.3 日线更新顺序为：`daily_tx_inc.py`（主，腾讯批量增量）；失败时回退 `daily_bs_inc.py`（Baostock）。
-Baostock **不得**设置 socket 超时（同一出口 IP 多会话会互踢）。
+3.3 日线更新走 `tools/dl_daily.py`（默认 baostock，`--inc` 只补已有文件末行之后的数据；
+`--src em` 为东财应急后端，字段不全，不得用于因子回测）。`daily_tx_inc.py`（腾讯批量增量）、
+`daily_bs_inc.py` 是历史一次性脚本，不再作为主路径。
+Baostock **不得**设置 socket 超时（同一出口 IP 多会话会互踢），也不可开多进程并发。
 
 3.4 回测开始前须确认数据最新交易日，确认方式：
 
 ```python
-python3 -c "import sys;sys.path.insert(0, '.');import pandas as pd;\
+uv run python -c "import sys;sys.path.insert(0, '.');import pandas as pd;\
 from qvstrategies.factor import load_pool;p=load_pool();print(max(df['date'].iloc[-1] for df in p.values()))"
 ```
 
-3.5 行情合并缓存为 `~/.cache/qvcache/daily_all_v2.pkl`（约 900 MB）。该文件可重建，重建耗时约 20 秒；
-**不得在无必要的情况下删除**。若缓存文件小于 1 KB，视为损坏，须删除后重建。
+3.5 行情合并缓存为 `~/.cache/qvcache/daily_all_v3_<md5(QV_DATA)[:8]>.pkl`（全量约 900 MB，
+本机实测 934 MB）。文件名带数据目录哈希，不同 `QV_DATA` 不共用缓存。该文件可重建（全量约 1~2 分钟），
+**不得在无必要的情况下删除**。若缓存文件小于 1 KB，或抛出 `NotImplementedError: dtype('<M8[us]')`
+（旧版 pandas 写的 pickle），删掉重建即可，`load_pool()` 已内置异常回退。
 
 ---
 
 ## 4. 运行环境
 
-4.1 运行前须设置：
+4.1 运行前**不强制**手设置环境变量：`qvcore/paths.py` 默认用仓库根与 `$QV_ROOT/data`，
+`uv run python qv.py ...` 开箱可用。只有数据不在仓库内时才需要：
 
 ```sh
 export QV_ROOT=$(pwd)
@@ -65,8 +71,10 @@ export QV_DATA=$QV_ROOT/data
 cd $QV_ROOT
 ```
 
-4.2 `qvcore/core.py` 中 `DATA` 的取值顺序为：环境变量 `QV_DATA` → `QV_ROOT/data` → 历史兜底路径。
-历史兜底路径已失效，因此**手动执行任何脚本时均应显式设置 `QV_DATA`**。
+4.2 路径全部由 `qvcore/paths.py` 解析（全仓唯一允许出现绝对路径的地方），
+取值顺序：环境变量 `QV_XXX` → 仓库根下的默认位置。旧容器 `/root/amcp` 的兵底仅当
+`$QV_ROOT/amcp` 不存在且 `/root/amcp` 真实存在时生效（非 root 用户读不到会被忽略）。
+因此手动跑脚本时**不需要**先 `export QV_DATA`；只有数据在外置盘等非默认位置时才需要。
 
 ---
 
@@ -85,15 +93,15 @@ python3 qv.py report [--run runs/<dir>]
 
 | 参数 | 取值 | 说明 |
 |---|---|---|
-| `arm` | `size`/`pb`/`pe`/`ps`/`roe`/`gm`/`nm`/`yoy_np`/`vol60`/`mom120`/`mdd60` | 选股因子 |
+| `arm` | `pb`/`pe`/`ps`/`roe`/`gm`/`nm`/`yoy_rev`/`yoy_np`/`vol60`/`mdd60`/`size`/`mom120`/五个多因子组合 | 选股因子（全名单见 `factor.py::SINGLE`/`MULTI`） |
 | `holdings` | 整数 | 持仓数量，等权 |
 | `rebalance` | `monthly`/`weekly` | 调仓频率 |
-| `risk` | `None`/`trend`/`vol`/`dd` | 组合层风控类型 |
+| `risk` | `None`/`trend`/`vol`/`both`/`dd` | 组合层风控类型 |
 | `target_vol` | 浮点，默认 0.25 | `risk=vol` 的目标年化波动 |
 | `dd_trigger` | 浮点，默认 0.15 | `risk=dd` 的回撤触发阈值 |
 | `ma_window` | 整数，默认 200 | `risk=trend` 的均线窗口 |
 | `cost` | 布尔 | 是否计交易成本，**回测须为 `true`** |
-| `include_last` | 布尔 | 是否将当前月最后交易日纳入决策点 |
+| `include_last` | 布尔 | 是否将数据末日那个月的月末也当决策点（末日即决策日时不生成，无副作用） |
 | `start` / `end` | `YYYY-MM-DD` | 回测区间 |
 
 5.4 其余策略模块：`smallcap`（微盘轮动）、`etf_rot`（ETF 动量）、`fund`（基本面）、
@@ -134,7 +142,7 @@ python3 qv.py report [--run runs/<dir>]
 8.3 卖出时点为下一期买入日开盘价；若下一期跨越数据末端，则按数据最后一日收盘价平仓。
 
 8.4 当数据最后一日恰为决策日时，该期不生成（`b = S + 1 >= T` 时终止），须待下一交易日数据到位后生成。
-此行为符合「决策日收盘出信号、次日收盘执行」的定义，非缺陷。
+此行为符合「决策日收盘出信号、次日开盘执行」的定义，非缺陷。
 
 ---
 
@@ -161,13 +169,16 @@ python3 qv.py report [--run runs/<dir>]
 }
 ```
 
-9.3 `trades.csv` 字段：`signal_date, buy_date, sell_date, n_pool, picks, replaced, w, gross, cost, net, nav`。
+9.3 `trades.csv` 字段：`signal_date, buy_date, sell_date, n_pool, picks, replaced, w, gross, cost, net, nav, codes`
+（`n_pool` 当期合格池大小；`picks` 实际持仓数；`gross` 本期毛收益；`cost` 本期成本率；`net` 扣费后；`codes` 本期名册）。
 
 9.4 指标定义：
 
 - `total` = 末值 / 首值 − 1
 - `cagr` = (1 + total)^(1/年数) − 1
-- `sharpe` = 期收益均值 / 标准差 × √年化周期数（日频 252，月频 12）
+- `sharpe` = 期收益均值 / 标准差 × √年化因子；年化因子由 `freq` 决定（`"D"`→252，其他→12）。
+  本仓库所有回测（`factor`/`smallcap`/`lhb`/`fund`）净值都是逐日推进，均传 `freq="D"`，
+  即 Sharpe 一律按 √252 年化，与调仓频率（月频/周频）无关。
 - `maxdd` = min(净值 / 累计最高净值 − 1)
 - `by_year` = 各年度首尾净值比
 
@@ -232,25 +243,26 @@ python3 qv.py report [--run runs/<dir>]
 ## 13. 附录：标准执行序列
 
 ```sh
-export QV_ROOT=$(pwd) QV_DATA=$QV_ROOT/data
+export QV_ROOT=$(pwd) QV_DATA=$QV_ROOT/data   # 可选：paths.py 默认值已是这两个
 cd $QV_ROOT
 
 # 1. 更新数据
-python3 daily_tx_inc.py || python3 daily_bs_inc.py
+uv run python tools/dl_daily.py --inc     # 增量补最近几天（全量：make data）
+uv run python tools/dl_fin.py
 
 # 2. 确认最新交易日
-python3 -c "import sys;sys.path.insert(0, '.');\
+uv run python -c "import sys;sys.path.insert(0, '.');\
 from qvstrategies.factor import load_pool;p=load_pool();\
 print(max(df['date'].iloc[-1] for df in p.values()))"
 
 # 3. 预注册（先写 BRIEF，含门槛与搜索空间）
 
 # 4. 执行
-python3 qv.py run factor --set arm=size --set risk=trend --set holdings=50 \
+uv run python qv.py run factor --set arm=size --set risk=trend --set holdings=50 \
         --set cost=true --set start=2020-12-01 --set end=2026-12-10
 
 # 5. 查看结果
-python3 qv.py report
+uv run python qv.py report
 
 # 6. 按门槛逐条判定，记录至 LOOP.md
 ```

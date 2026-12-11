@@ -21,3 +21,7 @@ __pycache__/
 *.tgz
 *.html
 !docs/**/*.html
+
+# 本地临时工作区（AGENTS.md 约定：项目内一次性脚本/日志/试跑输出）
+.tmp/
+.DS_Store
