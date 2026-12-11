@@ -132,6 +132,13 @@ def series(nav):
     }
 
 
+def _read_src(rel):
+    try:
+        return (ROOT / rel).read_text(encoding="utf-8", errors="ignore")
+    except OSError as e:
+        return f"—（读不到 {rel}：{e}）"
+
+
 def srcblock(rel):
     p = ROOT / rel
     if not p.exists():
@@ -258,7 +265,7 @@ h.append("<div class='card'><h3>转债申购（制度类）<span class='tag r'>�
          "2024-2026 三年 153 只，5 万账户累计捡 1,476 元，年化 0.98%。破发靠首日收盘算，只有万凯转债一只。"
          "要每天盯申购日历，收益不够一顿饭。</div>"
          "<details><summary>源码 · fetch_cbipo2.py / analyze_cbipo.py</summary><pre>"
-         + _html.escape(open(ROOT / "analyze_cbipo.py").read()) + "</pre></details></div>")
+         + _html.escape(_read_src("analyze_cbipo.py")) + "</pre></details></div>")
 
 h.append("<h2>汇总表</h2><table><tr><th>策略</th><th>CAGR</th><th>Sharpe</th><th>MaxDD</th><th>结论</th></tr>")
 for r in rows:
@@ -352,5 +359,7 @@ Object.entries(D).forEach(function(e){
 });
 """
 h.append(f"<script>{JS}</script></div></body></html>")
-OUT.write_text("".join(h), encoding="utf-8")
-print("wrote", OUT, OUT.stat().st_size, "bytes, charts", len(payload))
+if __name__ == "__main__":
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text("".join(h), encoding="utf-8")
+    print("wrote", OUT, OUT.stat().st_size, "bytes, charts", len(payload))
