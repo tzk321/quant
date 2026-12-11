@@ -3,6 +3,12 @@
 把 runs 净值、虚拟盘 state、策略判决、数据资产、规矩合成一个 HTML。
 用法：python3 gen_desk.py  →  /sdcard/Download/量化台.html
 """
+
+import sys as _sys
+from pathlib import Path as _Path
+
+# 脚本现在住在 tools/ 子目录，从任意 cwd 直接运行时也要能 import qvcore / qvstrategies
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
 import html as _html
 import json
 import re

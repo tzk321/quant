@@ -7,6 +7,12 @@
 现在所有数字从现成产物里读：meta.json（gen_desk 写）、replay/out、data.json。
 gen_desk.py 跑完会自动调它。
 """
+
+import sys as _sys
+from pathlib import Path as _Path
+
+# 脚本现在住在 tools/ 子目录，从任意 cwd 直接运行时也要能 import qvcore / qvstrategies
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
 import json
 import os
 import glob

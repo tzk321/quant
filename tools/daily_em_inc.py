@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 """东财批量行情增量（替代 Baostock 逐只）。收盘后跑，一次 80 只。"""
+
+import sys as _sys
+from pathlib import Path as _Path
+
+# 脚本现在住在 tools/ 子目录，从任意 cwd 直接运行时也要能 import qvcore / qvstrategies
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))
 import gzip
 import json
 import sys

@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 """v2：2024-2026 转债首日行情。东财优先，退市/失败走新浪。"""
+
+import sys as _sys
+from pathlib import Path as _Path
+
+# 脚本现在住在 tools/ 子目录，从任意 cwd 直接运行时也要能 import qvcore / qvstrategies
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))
 import json, time, urllib.parse, urllib.request
 from pathlib import Path
 from qvcore.paths import DATA

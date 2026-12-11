@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 """券商风 HTML 报告：ECharts 交互图（十字光标 + 缩放 + 双轴回撤）。"""
+
+import sys as _sys
+from pathlib import Path as _Path
+
+# 脚本现在住在 tools/ 子目录，从任意 cwd 直接运行时也要能 import qvcore / qvstrategies
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
 import html as _html
 import json
 from pathlib import Path
@@ -177,7 +183,7 @@ for title, prefix, fb, num, why, alive in G:
 # 口径唯一真源：直接用 gen_desk._counts()，不再自己数 G 的长度
 try:
     import importlib.util as _ilu
-    _sp = _ilu.spec_from_file_location("_gd", str(ROOT / "gen_desk.py"))
+    _sp = _ilu.spec_from_file_location("_gd", str(ROOT / "tools/desk/gen_desk.py"))
     _gd = _ilu.module_from_spec(_sp)
     _sp.loader.exec_module(_gd)
     _CNT = _gd._counts()

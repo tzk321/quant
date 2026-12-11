@@ -6,6 +6,12 @@
 跟 gen_desk 的 29 条永远对不上。现在直接 import gen_desk，拿它的 G / EXTRA /
 pick() / series() / _counts()，数字跟「完整总览」一字不差。
 """
+
+import sys as _sys
+from pathlib import Path as _Path
+
+# 脚本现在住在 tools/ 子目录，从任意 cwd 直接运行时也要能 import qvcore / qvstrategies
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
 import html as _html
 import json
 

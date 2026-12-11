@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 """生成全市场等权日频净值（基准线）。"""
+
+import sys as _sys
+from pathlib import Path as _Path
+
+# 脚本现在住在 tools/ 子目录，从任意 cwd 直接运行时也要能 import qvcore / qvstrategies
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
 import numpy as np
 import pandas as pd
 
@@ -9,7 +15,7 @@ from qvstrategies.factor import _panel, load_pool
 def main():
     pool = load_pool()
     cal = pd.DatetimeIndex(sorted({d for df in pool.values() for d in df["date"]}))
-    codes, OP, AC, RAW, MC, ST, TS, AGE = _panel(pool, cal)
+    codes, OP, AC, RAW, MC, ST, TS, AGE, _LU, _LD = _panel(pool, cal)
     T = len(cal)
     r = np.full(AC.shape, np.nan, dtype=np.float64)
     with np.errstate(invalid="ignore", divide="ignore"):
