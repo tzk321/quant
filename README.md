@@ -126,6 +126,8 @@ uv run python qv.py bt factor \
 | [docs/DSR.md](docs/DSR.md) | 多重检验校正：DSR 怎么算、我们那条策略扣完后**不显著**（0.862 @ N=61） | 想引用 Sharpe 之前先看这个 |
 | [docs/SENSITIVITY.md](docs/SENSITIVITY.md) | 参数敏感性：holdings 是单调平原、ma_window 是「180–200 平台 + 右侧衰减」 | 想调参、或怀疑某个参数是拟合出来的 |
 | [docs/WALKFORWARD.md](docs/WALKFORWARD.md) | 滚动样本外：8 个 fold，样本外 Sharpe 0.939（全区间 0.945），选参无加分 | 想知道「参数选出来的结论靠不靠」 |
+| [docs/PBO.md](docs/PBO.md) | 回测过拟合概率（CSCV）：现有 runs 上 PBO 0.47~0.56，跨在判决线上 | 想知道「选优流程是不是在骗自己」 |
+| [docs/ALPHA-MINING.md](docs/ALPHA-MINING.md) | 表达式树 GP 挖因子：算子集、PIT 保证、搜索预算、为什么不用 gplearn | 想挖新因子、或想复核挖掘口径 |
 
 ## 实验纪律（这是这套东西真正的价值）
 

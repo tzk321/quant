@@ -209,9 +209,10 @@ Semantic Scholar 有 429 限流，未使用；中文期刊库（知网/万方）
 
 按「补上之后对结论可信度提升最大」排序：
 
-1. **PBO（CSCV）**——DSR 已实现（`qvcore/stats.py`、`tools/dsr_report.py`），基线 0.946 在 N=61 下 DSR = 0.862（不显著）；
-   **PBO 还没做**。它是直接回答「我们的选优流程是否在骗自己」的工具，输入只需已有的 `runs/*/nav.csv`；
-   walk-forward 里已经观测到 −0.85 的「训练/测试 Sharpe 负相关」，正是 PBO 要量化的东西。
+1. ~~**PBO（CSCV）**~~ **已做（2026-12-12）**：`qvcore/pbo.py` + `tools/pbo_report.py` + `docs/PBO.md`。
+   现有 62 个 run 的面板上 PBO = **0.47~0.56**（三种去重口径），跨在 0.5 判决线上，没有一条口径能证明选优是干净的；
+   与 walk-forward 的 −0.85「训练/测试 Sharpe 负相关」互相印证。
+   下一步：把 PBO 用到**预注册候选集**上（BRIEF48 的 GP 因子池），而不是历史 run 面板。
 2. **真样本外**——所有实验都在 2020-12 ~ 2026-12 全区间，参数选完再在同区间报数。
    `tools/walkforward.py` 已落地并跑出结果（`docs/WALKFORWARD.md`）：样本外 Sharpe 0.939，与全区间 0.945 几乎相同，
    但**选参没有加分**（固定 50/200 同窗口 0.950）、训练窗与测试窗 Sharpe 负相关（−0.85）。
