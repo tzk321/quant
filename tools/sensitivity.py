@@ -127,8 +127,8 @@ def print_table(rows):
     print(head)
     print("-" * len(head))
     for r in rows:
-        pc = lambda x, n=4: "-" if x is None else f"{x:.{n}f}"  # noqa: E731
-        print(f"{str(r['param']):<12}{str(r['value']):>6}{pc(r['sharpe'], 3):>8}"
+        pc = lambda x, n=4: "-" if x is None else f"{x:.{n}f}"
+        print(f"{r['param']!s:<12}{r['value']!s:>6}{pc(r['sharpe'], 3):>8}"
               f"{pc(r['cagr']):>8}{pc(r['excess_cagr']):>8}{pc(r['maxdd']):>9}"
               f"{pc(r['bench_sharpe'], 3):>11}{r['secs']:>7}")
 

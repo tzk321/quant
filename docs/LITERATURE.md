@@ -48,13 +48,10 @@ Semantic Scholar 有 429 限流，未使用；中文期刊库（知网/万方）
   然后挑超额最大的那个上报。White 的检验需要「所有候选在同一样本上的逐期表现」这个矩阵；
   我们的 `runs/` 里恰好每条策略都有 `nav.csv`，拼矩阵是可行的。当前**完全没做**，属于方法论缺口。
 
-### A Test for Superior Predictive Ability
-- Hansen, P. R. / 2005 / *Journal of Business & Economic Statistics* 23(4), 365–380 / DOI `10.1198/073500105000000063`
-- 结论：White (2000) 的 Reality Check 对「明显很差的候选」太敏感、功效低；SPA 用 studentized 统计量并剔除劣质模型，
-  在同样控制 FWER 的前提下功效更高。
-- **对我们意味着什么**：我们的候选集里有大量**注定不行**的臂（比如 `factor` 的 12 个单因子里大半是噪声）。
-  真要做族检验，直接上 SPA 比 Reality Check 更合适；不必自己发明。
-  短期不需要：先把 PBO 做出来，PBO 对候选质量不敏感。
+- 续作：Hansen, P. R. / 2005 / *A Test for Superior Predictive Ability*, *JBES* 23(4), 365–380 / DOI `10.1198/073500105000000063`。
+  Reality Check 对「明显很差的候选」太敏感、功效低；SPA 用 studentized 统计量并剔除劣质模型，同样控制 FWER 但功效更高。
+  **对我们意味着什么**：我们的候选集里有大量**注定不行**的臂（`factor` 的 12 个单因子里大半是噪声），
+  真要做族检验应直接上 SPA 而不是 Reality Check。短期不急——先把 PBO 做出来，PBO 对候选质量不敏感。
 
 ### Replicating Anomalies
 - Hou, K., Xue, C., & Zhang, L. / 2020 / *The Review of Financial Studies* 33(5), 2019–2133 / DOI `10.1093/rfs/hhy131`

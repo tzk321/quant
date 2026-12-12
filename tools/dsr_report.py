@@ -28,8 +28,12 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from qvcore.stats import (  # noqa: E402
-    annual_to_period, deflated_sharpe, moments, period_to_annual, sharpe_se, verdict,
+from qvcore.stats import (
+    annual_to_period,
+    deflated_sharpe,
+    moments,
+    period_to_annual,
+    verdict,
 )
 
 RUNS = ROOT / "runs"
@@ -70,7 +74,7 @@ def load_runs(runs_dir=RUNS):
             "name": s.get("strategy") or p.parent.name,
             "sharpe_ann": float(sharpe),
             "sharpe_per": annual_to_period(sharpe),
-            "n_obs": int(len(rets)),
+            "n_obs": len(rets),
             "skew": skew,
             "kurt": kurt,
             "cagr": strat.get("cagr"),
@@ -156,7 +160,7 @@ def main(argv=None):
           + (f"  跳过={len(skipped)}" if skipped else ""))
     for nm, why in skipped:
         print(f"  ⚠ 跳过 {nm}：{why}")
-    print(f"判决线：DSR ≥ 0.95 显著 ｜ 0.90~0.95 边缘 ｜ < 0.90 不显著")
+    print("判决线：DSR ≥ 0.95 显著 ｜ 0.90~0.95 边缘 ｜ < 0.90 不显著")
     print()
     head = f"{'策略':<26}{'run':<22}{'Sharpe':>8}{'门槛SR':>8}{'DSR':>8}{'判决':>8}"
     print(head)
@@ -167,7 +171,7 @@ def main(argv=None):
               f"{r['sharpe_ann']:>8.3f}{thr:>8}{r['dsr']:>8.3f}{r['verdict']:>8}")
 
     # 对 N 的敏感性：同一个 Sharpe，试验次数不同结论会完全相反，必须一起报出来
-    best = sorted(rows, key=lambda r: -r["sharpe_ann"])[0]
+    best = max(rows, key=lambda r: r["sharpe_ann"])
     print()
     print(f"N 敏感性（以最高 Sharpe 的 {best['name']} / {best['run']} 为例）：")
     print(f"  {'N':>5}{'门槛SR(年化)':>14}{'DSR':>8}{'判决':>8}")

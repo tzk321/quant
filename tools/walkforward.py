@@ -22,19 +22,18 @@ import contextlib
 import hashlib
 import io
 import json
+import pickle as _pkl  # 只用于本项目自己的回测结果缓存（同 qvstrategies/factor.py 的 load_pool 口径）
 import sys
 import time
 from pathlib import Path
-
-import pickle as _pkl  # 只用于本项目自己的回测结果缓存（同 qvstrategies/factor.py 的 load_pool 口径）
 
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from qvcore.core import metrics  # noqa: E402
-from qvcore.paths import CACHE  # noqa: E402
+from qvcore.core import metrics
+from qvcore.paths import CACHE
 
 HOLDINGS = (30, 50, 70)
 MA_WINDOWS = (160, 200, 250)
@@ -197,7 +196,7 @@ def main(argv=None):
                 "cand": cand, "nav": oos_nav, "bench": bench,
                 "is_sharpe": seg_sharpe(is_nav), "is_ret": seg_ret(is_nav),
                 "oos_sharpe": seg_sharpe(oos_nav), "oos_ret": seg_ret(oos_nav),
-                "n_is_days": int(len(is_nav)),
+                "n_is_days": len(is_nav),
             }
             if cand["holdings"] == 50 and cand["ma_window"] == 200:
                 # 同一测试窗、固定默认参数（不选参）的对照腿，用于判「选参到底有没有加分」
@@ -243,16 +242,7 @@ def main(argv=None):
     # 拼接：各 fold 测试段首尾相接（step>test 时中间有空档，空档被丢掉，见文档）
     oos_nav = _stitch(oos_nav_parts)
     fixed_nav = _stitch(fixed_parts) if len(fixed_parts) == len(oos_nav_parts) else None
-    bench_nav = None
-    if len(bench_parts) == len(oos_nav_parts):
-        curve, lvl = [], 1.0
-        for part in bench_parts:
-            seg = part / part.iloc[0]
-            for ts, v in seg.items():
-                curve.append((ts, lvl * float(v)))
-            lvl = curve[-1][1]
-        bench_nav = pd.Series(dict(curve))
-        bench_nav = bench_nav[~bench_nav.index.duplicated(keep="first")]
+    bench_nav = _stitch(bench_parts) if len(bench_parts) == len(oos_nav_parts) else None
 
     m_oos = metrics(oos_nav, "D")
     m_bench = metrics(bench_nav, "D") if bench_nav is not None else {}
@@ -261,7 +251,7 @@ def main(argv=None):
     cmp_start, cmp_end = str(folds[0]["test_start"].date()), str(folds[-1]["test_end"].date())
     kw_def = dict(base, holdings=50, ma_window=200, start=cmp_start, end=cmp_end)
     print(f"  对照：默认参数 holdings=50/ma=200 跑同段 {cmp_start}~{cmp_end}", flush=True)
-    s_def, nav_def, bench_def = run_window(a.strategy, kw_def, use_cache=not a.no_cache)
+    s_def, nav_def, _ = run_window(a.strategy, kw_def, use_cache=not a.no_cache)
     m_def = metrics(nav_def, "D") if nav_def is not None else {}
 
     summary = {

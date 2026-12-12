@@ -102,7 +102,7 @@ def moments(returns):
     """期收益 → (均值, 标准差, 偏度, 正态口径峰度)。样本不足时退化为 (0, -) 安全值。"""
     import numpy as np
 
-    r = np.asarray([x for x in returns if x == x], dtype=float)  # 去 NaN
+    r = np.asarray([x for x in returns if not math.isnan(x)], dtype=float)  # 去 NaN
     n = r.size
     if n < 4:
         return 0.0, 0.0, 0.0, 3.0

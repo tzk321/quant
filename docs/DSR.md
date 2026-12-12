@@ -116,8 +116,9 @@ uv run python tools/dsr_report.py --var asymptotic   # 换 Var(SR) 取法
 uv run python tools/dsr_report.py --json             # 机器可读
 ```
 
-`sensitivity`/`walkforward` 等工具新产生的 run **也会被扫进来**，所以同一份文档里的 N 会随时间变化；
-引用数字时请连 N 一起写（如「DSR = 0.862 @ N=61」）。
+`runs/wf_*`（walk-forward 目录）**不算**单配置试验，`load_runs()` 直接跳过；
+`tools/sensitivity.py` 默认不写 `runs/`，所以反复扫描参数也不会把 N 顶上去。要按文献口径把它们算进去，
+手动给 `--trials`（例如 8+6+9 个候选 → `--trials 80`）。引用数字时请连 N 一起写（如「DSR = 0.862 @ N=61」）。
 
 ---
 
