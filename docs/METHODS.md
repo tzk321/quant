@@ -84,13 +84,17 @@
 ```python
 fac = (1 + pctChg/100).cumprod() / close   # 后复权因子
 ao  = open  * fac                          # 后复权开盘
+ah  = high  * fac                          # 后复权最高（v6）
+al  = low   * fac                          # 后复权最低（v6）
 ac  = close * fac                          # 后复权收盘
+amt = amount                               # 原始成交额（元，不复权，v6）
 mc  = close * volume / turn                # 流通市值（元；volume 单位=股，turn 单位=%）
 age = 上市以来第几根 K 线（行序号）
 ```
 
-- 后复权价（`ao/ac`）**只用于算收益和净值**。
-- 原始价 `close`（面板里的 `RAW`）**用于下单价、整手数量、低价剔除**。
+- 后复权价（`ao/ac`，v6 起还有 `ah/al`）**只用于算收益和净值**。
+- 原始价 `close`（面板里的 `RAW`）**用于下单价、整手数量、低价剔除**；
+  成交额 `amt`（面板里的 `AMT`）与 `volume` 保留原始口径（不复权），供 `alpha_mine` 的量价因子使用。
 - `mc = close × volume / turn`：`volume` 是股数、`turn` 是百分比换手率，反解流通股数再乘价格，
   单位是元（例：`000001.sz` 2026-12-10 = 12.09 × 1.1268e8 / 0.5807% ≈ 2345 亿，与平安银行流通市值吻合）。
   `turn = 0` 或缺失时市值为 NaN，该票当日不进池。

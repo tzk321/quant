@@ -40,7 +40,8 @@ ARMS = SINGLE + list(MULTI)
 def _load_one(path):
     try:
         d = pd.read_csv(path, parse_dates=["date"],
-                        usecols=["date", "open", "preclose", "close", "pctChg", "isST", "tradestatus", "volume", "turn"])
+                        usecols=["date", "open", "high", "low", "preclose", "close", "pctChg",
+                                 "isST", "tradestatus", "volume", "amount", "turn"])
     except Exception:
         return None
     if d.empty:
@@ -54,6 +55,10 @@ def _load_one(path):
     d["fac"] = (1 + pct.fillna(0) / 100).cumprod() / d["close"]
     d["ao"] = d["open"] * d["fac"]
     d["ac"] = d["close"] * d["fac"]
+    # v6：量价因子需要 high/low/amount。ah/al 同口径后复权（× fac），amt 是**原始成交额**（元，不复权）
+    d["ah"] = pd.to_numeric(d["high"], errors="coerce") * d["fac"]
+    d["al"] = pd.to_numeric(d["low"], errors="coerce") * d["fac"]
+    d["amt"] = pd.to_numeric(d["amount"], errors="coerce")
     vol = pd.to_numeric(d["volume"], errors="coerce")
     turn = pd.to_numeric(d["turn"], errors="coerce")
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -90,7 +95,8 @@ def load_pool(force=False):
     CACHE.mkdir(parents=True, exist_ok=True)
     import hashlib
     tag = hashlib.md5(str(DATA).encode()).hexdigest()[:8]   # 不同 QV_DATA 不共用缓存
-    pk = CACHE / f"daily_all_v5_{tag}.pkl"      # v5：预计算 band 列（limup/limdn 改在 _panel 算）
+    pk = CACHE / f"daily_all_v6_{tag}.pkl"      # v6：多读 high/low/amount（ah/al/amt 列）；v5 无这三列
+    #                                            # v5：预计算 band 列（limup/limdn 改在 _panel 算）
     if pk.exists() and not force:
         try:
             with open(pk, "rb") as f:
@@ -185,6 +191,13 @@ def _panel(pool, cal, limit_mode="open", listing=None, age_mode="day"):
     cv = cal.values.astype("datetime64[D]")
     OP = np.full((T, N), np.nan, np.float32)
     AC = np.full((T, N), np.nan, np.float32)
+    AH = np.full((T, N), np.nan, np.float32)
+    AL = np.full((T, N), np.nan, np.float32)
+    AMT = np.full((T, N), np.nan, np.float32)
+    VOL = np.full((T, N), np.nan, np.float32)
+    TURN = np.full((T, N), np.nan, np.float32)
+    PRE = np.full((T, N), np.nan, np.float32)
+    PCT = np.full((T, N), np.nan, np.float32)
     RAW = np.full((T, N), np.nan, np.float32)
     MC = np.full((T, N), np.nan, np.float32)
     ST = np.zeros((T, N), np.int8)
@@ -204,6 +217,13 @@ def _panel(pool, cal, limit_mode="open", listing=None, age_mode="day"):
         d = d.loc[ok]
         OP[pp, j] = d["ao"].to_numpy()
         AC[pp, j] = d["ac"].to_numpy()
+        AH[pp, j] = d["ah"].to_numpy()
+        AL[pp, j] = d["al"].to_numpy()
+        AMT[pp, j] = d["amt"].to_numpy()
+        VOL[pp, j] = _num(d["volume"]).to_numpy()
+        TURN[pp, j] = _num(d["turn"]).to_numpy()
+        PRE[pp, j] = _num(d["preclose"]).to_numpy()
+        PCT[pp, j] = _num(d["pctChg"]).to_numpy()
         RAW[pp, j] = d["close"].to_numpy()
         MC[pp, j] = d["mc"].to_numpy()
         ST[pp, j] = _num(d["isST"]).fillna(1).to_numpy().astype(np.int8)
@@ -224,7 +244,7 @@ def _panel(pool, cal, limit_mode="open", listing=None, age_mode="day"):
         LIMDN[pp, j] = dn
     MC[~np.isfinite(MC)] = np.nan
     MC[MC <= 0] = np.nan
-    return codes, OP, AC, RAW, MC, ST, TS, AGE, AGED, OUT, LIMUP, LIMDN
+    return codes, OP, AC, AH, AL, AMT, VOL, TURN, PRE, PCT, RAW, MC, ST, TS, AGE, AGED, OUT, LIMUP, LIMDN
 
 
 def _pit(codes, fin, cal, field):
@@ -307,7 +327,7 @@ def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
     end = pd.Timestamp(end) if end else max(df["date"].max() for df in pool.values())
     cal = pd.DatetimeIndex(sorted({d for df in pool.values()
                                    for d in df["date"] if start <= d <= end}))
-    codes, OP, AC, RAW, MC, ST, TS, AGE, AGED, OUT, LIMUP, LIMDN = _panel(
+    codes, OP, AC, AH, AL, AMT, VOL, TURN, PRE, PCT, RAW, MC, ST, TS, AGE, AGED, OUT, LIMUP, LIMDN = _panel(
         pool, cal, limit_mode, listing if eff_age == "day" else None, eff_age)
     T = len(cal)
     pos = {d: i for i, d in enumerate(cal)}

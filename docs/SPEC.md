@@ -53,8 +53,10 @@ uv run python -c "import sys;sys.path.insert(0, '.');import pandas as pd;\
 from qvstrategies.factor import load_pool;p=load_pool();print(max(df['date'].iloc[-1] for df in p.values()))"
 ```
 
-3.5 行情合并缓存为 `~/.cache/qvcache/daily_all_v3_<md5(QV_DATA)[:8]>.pkl`（全量约 900 MB，
-本机实测 934 MB）。文件名带数据目录哈希，不同 `QV_DATA` 不共用缓存。该文件可重建（全量约 1~2 分钟），
+3.5 行情合并缓存为 `~/.cache/qvcache/daily_all_v6_<md5(QV_DATA)[:8]>.pkl`（全量约 1.5 GB，
+本机实测 1542 MB）。v6 起 `_load_one` 多读 `high/low/amount`，供量价因子使用（`ah`/`al` 为后复权 high/low，
+`amt` 为原始成交额）；v5 及更早的缓存没有这三列，遇到旧缓存请 `load_pool(force=True)` 重建。
+文件名带数据目录哈希，不同 `QV_DATA` 不共用缓存。该文件可重建（全量约 1~2 分钟），
 **不得在无必要的情况下删除**。若缓存文件小于 1 KB，或抛出 `NotImplementedError: dtype('<M8[us]')`
 （旧版 pandas 写的 pickle），删掉重建即可，`load_pool()` 已内置异常回退。
 
