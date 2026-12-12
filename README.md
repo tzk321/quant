@@ -125,6 +125,7 @@ uv run python qv.py bt factor \
 | [docs/LITERATURE.md](docs/LITERATURE.md) | 文献综述：19 篇（多重检验/因子/A 股/成本），每条都写「对我们意味着什么」 | 想知道某个设计有没有文献依据 |
 | [docs/DSR.md](docs/DSR.md) | 多重检验校正：DSR 怎么算、我们那条策略扣完后**不显著**（0.862 @ N=61） | 想引用 Sharpe 之前先看这个 |
 | [docs/SENSITIVITY.md](docs/SENSITIVITY.md) | 参数敏感性：holdings 是单调平原、ma_window 是「180–200 平台 + 右侧衰减」 | 想调参、或怀疑某个参数是拟合出来的 |
+| [docs/WALKFORWARD.md](docs/WALKFORWARD.md) | 滚动样本外：8 个 fold，样本外 Sharpe 0.939（全区间 0.945），选参无加分 | 想知道「参数选出来的结论靠不靠」 |
 
 ## 实验纪律（这是这套东西真正的价值）
 
