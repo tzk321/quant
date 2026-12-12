@@ -823,7 +823,11 @@ def daily_nav(F, cal, pa, n=50, cost=True, start=None, end=None, age_min=365,
 
 
 def monthly_turnover(F, cal, pa, n=50, start=None, end=None):
-    """月度 top-n 名册的平均替换率（近似换手，未计涨跌停）。"""
+    """月度 top-n 名册的平均替换率（近似换手，未计涨跌停）。
+
+    **本函数是参考实现**（可读性优先）：适应度里的换手用 `turnover_fast`（同一口径，月轴预先算好），
+    报告里要核对时用这个版本复算。
+    """
     prev, reps = None, []
     for S in month_ends(cal, start, end):
         score = F[S].astype(np.float64)
