@@ -1,5 +1,7 @@
 # REPORT22 · PEAD（盈余公告后漂移）判决
 
+> ⚠️ 本文数字为「旧口径」（无涨跌停建模、票池 256/部分）生成；新口径见 docs/LIMIT-IMPACT.md 与 README。
+
 日期：2026-12-08 · 预注册见 BRIEF22-pead.md · 代码 `/root/quant/pead.py`
 
 ## 结果（hold=20，q=0.2，2021-01~2026-11）

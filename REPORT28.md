@@ -1,5 +1,7 @@
 # REPORT28 · ETF 折溢价探测（未成策略）
 
+> ⚠️ 本文数字为「旧口径」（无涨跌停建模、票池 256/部分）生成；新口径见 docs/LIMIT-IMPACT.md 与 README。
+
 价格用本地 data/etf/*.csv，净值用东财 pingzhongdata 的 Data_netWorthTrend。
 
 探测结果：510300 折溢价中位 7.3%、511010 3.2%、512480 50%——物理上不可能，日频正常在 ±0.5% 内。

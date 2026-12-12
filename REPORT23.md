@@ -1,5 +1,7 @@
 # REPORT23 · 跨资产趋势轮动 判决
 
+> ⚠️ 本文数字为「旧口径」（无涨跌停建模、票池 256/部分）生成；新口径见 docs/LIMIT-IMPACT.md 与 README。
+
 日期：2026-12-08 · 预注册 BRIEF23-xasset.md · 代码 `/root/quant/xasset.py`
 run：`20261208-1133_xasset`（K=3，LB=252，绝对动量，5bp 单边，2020-06~2026-12）
 

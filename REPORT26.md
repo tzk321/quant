@@ -1,5 +1,7 @@
 # REPORT26 · 转债打新测算（2024-2026）
 
+> ⚠️ 本文数字为「旧口径」（无涨跌停建模、票池 256/部分）生成；新口径见 docs/LIMIT-IMPACT.md 与 README。
+
 数据：东财 datacenter `RPT_BOND_CB_LIST`（全量 1068 只，含申购日 PUBLIC_START_DATE、网上中签率 ONLINE_GENERAL_LWR）
 首日行情：东财 push2his 日线（复权=0），取上市首根 K 线 open/close。
 公式：期望签数 = 1000手 × 中签率%；收益 = 签数 × 10张 × (首日均价 − 100)；首日均价=(open+close)/2；破发按负值计入不剔除。

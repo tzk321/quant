@@ -1,5 +1,7 @@
 # REPORT27 · 双风控叠加 (trend × vol)
 
+> ⚠️ 本文数字为「旧口径」（无涨跌停建模、票池 256/部分）生成；新口径见 docs/LIMIT-IMPACT.md 与 README。
+
 预注册见 BRIEF29-both.md，只跑一次，未调参。
 run: runs/20261209-0427_factor（strategy `factor size+both N=50`）
 

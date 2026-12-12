@@ -1,5 +1,7 @@
 # REPORT43 · 红利低波股息率分母修正 + 三件套重测
 
+> ⚠️ 本文数字为「旧口径」（无涨跌停建模、票池 256/部分）生成；新口径见 docs/LIMIT-IMPACT.md 与 README。
+
 日期：2026-12-09
 执行：pi（sblinux 笔记本 `~/quant-live`）
 依据：`BRIEF43-dyfix.md`

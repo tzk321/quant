@@ -1,5 +1,7 @@
 # REPORT25 · 打新测算 判决
 
+> ⚠️ 本文数字为「旧口径」（无涨跌停建模、票池 256/部分）生成；新口径见 docs/LIMIT-IMPACT.md 与 README。
+
 日期：2026-12-08 · 预注册 BRIEF25-ipo.md · 数据 `data/ipo/ipo.jsonl`（东财 RPTA_APP_IPOAPPLY，5645 条）
 样本：2024-01 ~ 2026-11 上市的新股 **353 只**（剔除未上市/无中签率）
 

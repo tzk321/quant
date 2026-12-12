@@ -1,5 +1,7 @@
 # REPORT41 · 可转债下修博弈（阶段2 结论）
 
+> ⚠️ 本文数字为「旧口径」（无涨跌停建模、票池 256/部分）生成；新口径见 docs/LIMIT-IMPACT.md 与 README。
+
 日期：2026-12-09
 数据：`data/cbdn/events.jsonl`（528 条「董事会提议向下修正」，2018-01-01~2026-12-09）
 脚本：`cbdn_econ.py`（原始）/ `cbdn_clean.py`（数据质量过滤）

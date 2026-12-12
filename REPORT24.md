@@ -1,5 +1,7 @@
 # REPORT24 · 资产独立趋势 + 波动率倒数 判决
 
+> ⚠️ 本文数字为「旧口径」（无涨跌停建模、票池 256/部分）生成；新口径见 docs/LIMIT-IMPACT.md 与 README。
+
 日期：2026-12-08 · 预注册 BRIEF24-xrisk.md · 代码 `/root/quant/xrisk.py`
 run：`20261208-1134_xrisk`（MA200，vol60，5bp，2020-06~2026-12）
 
