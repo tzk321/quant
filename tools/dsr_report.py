@@ -39,6 +39,8 @@ def load_runs(runs_dir=RUNS):
     """读所有 run 的 Sharpe / 期数 / 矩，返回 (list[dict], list[被跳过的 run])。"""
     out, skipped = [], []
     for p in sorted(runs_dir.glob("*/summary.json")):
+        if p.parent.name.startswith("wf_"):
+            continue    # walk-forward 目录不是单配置实验，不计入台试用数 N
         try:
             s = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):

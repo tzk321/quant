@@ -124,6 +124,7 @@ uv run python qv.py bt factor \
 | [docs/PIT.md](docs/PIT.md) | 时点纪律：财务按公告日而非报告期对齐，避免未来函数 | 检查有没有偷看未来 |
 | [docs/LITERATURE.md](docs/LITERATURE.md) | 文献综述：19 篇（多重检验/因子/A 股/成本），每条都写「对我们意味着什么」 | 想知道某个设计有没有文献依据 |
 | [docs/DSR.md](docs/DSR.md) | 多重检验校正：DSR 怎么算、我们那条策略扣完后**不显著**（0.862 @ N=61） | 想引用 Sharpe 之前先看这个 |
+| [docs/SENSITIVITY.md](docs/SENSITIVITY.md) | 参数敏感性：holdings 是单调平原、ma_window 是「180–200 平台 + 右侧衰减」 | 想调参、或怀疑某个参数是拟合出来的 |
 
 ## 实验纪律（这是这套东西真正的价值）
 
