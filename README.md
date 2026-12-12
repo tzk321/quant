@@ -43,7 +43,7 @@ LOOP.md                实验台账：编号 / 实验 / BRIEF / 结果 / 判决
 git clone https://github.com/tzk321/quant && cd quant
 
 make setup          # uv sync --frozen：建 .venv，装 5 个锁定依赖（首次 30~60 秒）
-make data SMALL=1   # 小样本：前 20 只日线 + 31 期财务（实测约 3~5 分钟 / 16MB）
+make data SMALL=1   # 小样本：上市日表 + 前 20 只日线 + 31 期财务（实测约 5~7 分钟 / 16MB）
 make check          # 数据质检，应显示「错误 0」
 make bt             # 基线回测 → runs/<时间戳>_smallcap/
 make report         # 渲染成可读报告

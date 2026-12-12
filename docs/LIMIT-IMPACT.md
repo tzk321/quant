@@ -130,3 +130,60 @@ uv run python qv.py bt factor --set arm=size --set risk=trend --set holdings=50 
 3. **没有排队与成交量约束**：真实涨停板上的委托要排队，回测里「非一字板就能买」仍然乐观。
 4. **跌停顺延只到 5 个交易日**，且顺延期间不参与下一期的选股（现金错配没建模）。
 5. 新股上市首日、复牌首日等**无涨跌幅限制**的日子没有单独处理（这些票大多被 `AGED >= 365` 挡在外面）。
+## 8. 退市票补拉（C）
+
+### 8.1 缺的是谁
+
+`data/listing.json`（baostock `query_stock_basic`，5568 只）与本地 `all_daily_bs/` 文件名集合对不齐：
+
+| 项 | 数量 |
+|---|---|
+| listing 里的代码 | 5568（上市中 5224 + 已退市 344） |
+| listing 有、本地无行情 | **33** |
+| 本地有行情、listing 无 | 0 |
+
+这 33 只全部是 **2018-12-28 之前退市**的票（`out <= 2018-12-28`）。
+
+### 8.2 为什么一开始拉不到
+
+`tools/dl_daily.py` 默认 `--start 2019-01-01`（与回测区间对齐）。这批票的最后交易日都在
+2018 年及以前，用 2019 起的窗口去问，baostock 一律返回 0 行 —— 不是接口失败，是窗口不覆盖。
+
+### 8.3 用 1990-01-01 重拉的结果
+
+改成 `--start 1990-01-01` 对这批单独补拉，结果：
+
+| 结果 | 数量 | 说明 |
+|---|---|---|
+| 补出了行情 | **68** | 有 2019 年之前的 K 线，末行停在各自退市日 |
+| 仍然是 0 行 | **33** | baostock 侧无历史（更早期的退市票，库未收录） |
+
+已补的典型形态（`600747.sh`）：**232 行，末行 2019-12-12**，之后 `volume/amount` 为空、
+`tradestatus=0` —— 退市后停更，符合预期。这些票进入 manifest，
+`AGED >= 365` 与 `OUT == 0` 会把它们在退市日之后自动排除，不影响选股。
+
+**剩下 33 只不补**：baostock 无历史数据，换东财 push2his 也基本拿不到 2018 年前退市股票的
+完整日线。这 33 只本来就活不到回测区间（2020-12 起），**对任何一条回测结果零影响**，
+记在这里是为了让后来者不去重复试。
+
+### 8.4 怎么复核
+
+```bash
+# 本地文件数
+ls data/all_daily_bs/*.csv.gz | wc -l          # 5535
+
+# listing 覆盖情况
+uv run python - <<'PY'
+import json, glob, os
+d  = json.load(open('data/listing.json'))['stocks']
+lk = set(d)
+local = {os.path.basename(p).split('.')[0] for p in glob.glob('data/all_daily_bs/*.csv.gz')}
+miss = lk - local
+print('listing', len(lk), 'local', len(local), 'listing 有本地无', len(miss))
+print('其中 2018-12-28 前退市：',
+      sum(1 for c in miss if d[c].get('out') and d[c]['out'] <= '2018-12-28'))
+PY
+
+# 质检
+make check    # 应显示 文件 5570 / 清单内 5570 / 错误 0
+```

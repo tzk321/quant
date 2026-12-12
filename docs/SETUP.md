@@ -24,8 +24,8 @@ make setup          # = uv sync --frozen
 ## 2. 拿数据
 
 ```bash
-make data SMALL=1   # 小样本：票池前 20 只 + 全部 31 个报告期财务快照
-make data           # 全量：全市场 A 股日线 + 财务快照
+make data SMALL=1   # 小样本：上市日表 + 票池前 20 只 + 全部 31 个报告期财务快照
+make data           # 全量：上市日表 + 全市场 A 股日线 + 财务快照
 ```
 
 | 模式 | 内容 | 数据量 | 预计耗时（家用宽带实测口径） |
