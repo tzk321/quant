@@ -101,7 +101,7 @@ def _run_path(AC, lo, hi, cols, entry):
 
 
 def run(holdings=20, start="2020-12-01", end=None, cost=True, limit=True, delist=True,
-        limit_mode="open"):
+        limit_mode="open", capital=0.0):
     if limit_mode not in MODES:
         raise ValueError(f"limit_mode 只能是 {MODES}，收到 {limit_mode!r}")
     pool = load_pool()
@@ -188,7 +188,7 @@ def run(holdings=20, start="2020-12-01", end=None, cost=True, limit=True, delist
 
         gross = float(np.mean(exitp / ent - 1))
         replaced = 1.0 if not prev else len(set(cols.tolist()) - set(prev)) / len(cols)
-        c_ = period_cost(replaced, sell_day, first=(k == 0)) if cost else 0.0
+        c_ = period_cost(replaced, sell_day, first=(k == 0), capital=capital, n_pos=holdings) if cost else 0.0
         net = gross - c_
         nav_level *= 1 + net
         nav_pts[-1] = (cal[t_sell], nav_level)

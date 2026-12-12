@@ -149,7 +149,7 @@ def _z(x):
     return (x - mu) / sd if sd > 0 else np.zeros_like(x)
 
 
-def run(arm="value", holdings=50, start="2020-12-01", end="2026-12-04", cost=True):
+def run(arm="value", holdings=50, start="2020-12-01", end="2026-12-04", cost=True, capital=0.0):
     pool = load_pool()
     fin = load_fin()
     start, end = pd.Timestamp(start), pd.Timestamp(end)
@@ -220,7 +220,7 @@ def run(arm="value", holdings=50, start="2020-12-01", end="2026-12-04", cost=Tru
 
         gross = float(np.mean(exitp / ent - 1))
         replaced = 1.0 if not prev else len(set(cols.tolist()) - set(prev)) / len(cols)
-        c_ = period_cost(replaced, sell_day, first=(k == 0)) if cost else 0.0
+        c_ = period_cost(replaced, sell_day, first=(k == 0), capital=capital, n_pos=holdings) if cost else 0.0
         net = gross - c_
         nav_level *= 1 + net
         nav_pts[-1] = (sell_day, nav_level)

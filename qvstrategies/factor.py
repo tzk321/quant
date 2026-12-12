@@ -290,7 +290,7 @@ def build_scores(arm, S, factors):
 def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
         risk=None, target_vol=0.25, dd_trigger=0.15, ma_window=200, include_last=False,
         rebalance="monthly", limit=True, delist=True, limit_mode="open", age="day",
-        age_min=365):
+        age_min=365, capital=0.0):
     if limit_mode not in MODES:
         raise ValueError(f"limit_mode 只能是 {MODES}，收到 {limit_mode!r}")
     if age not in AGE_MODES:
@@ -482,7 +482,7 @@ def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
         replaced = 1.0 if not prev else len(set(cols.tolist()) - set(prev)) / len(cols)
         # 成本按本期与上期仓位的较大者计（空仓卖出也要收费）
         cost_w = max(w, w_prev) if k > 0 else w
-        c_ = period_cost(replaced, sell_day, first=(k == 0)) if cost else 0.0
+        c_ = period_cost(replaced, sell_day, first=(k == 0), capital=capital, n_pos=holdings) if cost else 0.0
         net = w * gross - cost_w * c_
         if cost_w > 0:
             nav_level *= 1 - cost_w * c_
@@ -524,7 +524,7 @@ def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
     mb = metrics(bench_s, "D") if len(bench_s) > 2 else {}
     tr = pd.DataFrame(rows)
     rtag = "W" if rebalance == "weekly" else ""
-    summary = {"strategy": f"factor {arm}{('+' + risk) if risk else ''}{rtag} N={holdings}", "arm": arm, "rebalance": rebalance,
+    summary = {"capital": capital, "strategy": f"factor {arm}{('+' + risk) if risk else ''}{rtag} N={holdings}", "arm": arm, "rebalance": rebalance,
                "risk": risk, "weight_avg": round(float(np.mean(ws)), 3) if ws else None,
                "limit": bool(limit), "delist": bool(delist), "limit_mode": limit_mode if limit else None,
                "age": eff_age, "age_min": int(age_min),

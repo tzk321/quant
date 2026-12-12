@@ -10,16 +10,41 @@ BUY = 0.00045   # 佣金 2.5bp + 滑点 2bp
 SELL = 0.00045
 STAMP_CUT = pd.Timestamp("2023-08-28")
 
+# 逐笔口径（COST-POLICY v2）：给定总资金与持仓数时，按真实单笔费用算，不再用固定 bp
+COMM_RATE = 0.00025      # 券商佣金 0.025%
+COMM_MIN = 5.0           # 单笔最低 5 元
+TRANSFER = 0.00001       # 过户费 0.001%（双边，沪深均收）
+SLIP_BP = 2e-4           # 滑点 2bp，按成交额比例
+
 
 def stamp_bp(d):
     return 10.0 if pd.Timestamp(d) < STAMP_CUT else 5.0
 
 
-def period_cost(replaced, sell_date, first=False):
-    """COST-POLICY v1：留存不收费，只对名册变动收双边。返回占组合比例的成本。"""
-    if first:
+def trade_cost_rate(notional):
+    """单边费率（不含印花）：佣金（含最低 5 元）+ 过户费 + 滑点。notional=单只成交金额。"""
+    if notional <= 0:
         return BUY
-    return replaced * (BUY + SELL + stamp_bp(sell_date) / 1e4)
+    comm = max(COMM_MIN, notional * COMM_RATE)
+    return comm / notional + TRANSFER + SLIP_BP
+
+
+def period_cost(replaced, sell_date, first=False, capital=None, n_pos=None):
+    """COST-POLICY：留存不收费，只对名册变动收双边。返回占组合比例的成本。
+
+    capital/n_pos 都给了 → v2 逐笔口径：按 capital/n_pos 的单只金额算真实佣金
+    （含「最低 5 元」这个对小资金影响很大的约束）与过户费。
+    否则退回 v1 固定 4.5bp。
+    """
+    if capital and n_pos:
+        notional = float(capital) / float(n_pos)
+        buy_r = trade_cost_rate(notional)
+        sell_r = trade_cost_rate(notional) + stamp_bp(sell_date) / 1e4
+    else:
+        buy_r, sell_r = BUY, SELL + stamp_bp(sell_date) / 1e4
+    if first:
+        return replaced * buy_r
+    return replaced * (buy_r + sell_r)
 
 
 def metrics(nav: pd.Series, freq="D"):
