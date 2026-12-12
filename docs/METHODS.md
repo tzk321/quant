@@ -219,20 +219,25 @@ elig = isfinite(RAW[S]) & isfinite(score) & (ST[S] == 0)
 | 环节 | 规则 | 实现 |
 |---|---|---|
 | 板幅 | 主板 10%；ST/\*ST 5%；创业板（30）2020-08-24 起 20%、之前 10%；科创板（68）20%。20% 板块的 ST 在改革后仍按 20% | `trading.py::band_pct` |
-| 判定 | 当日 `pctChg ≥ 板幅 − 0.2` → 涨停 `limup=1`；`pctChg ≤ −板幅 + 0.2` → 跌停 `limdn=1` | `trading.py::limit_flags` |
+| 判定 `limit_mode=open`（**默认**） | **一字板**：`open ≥ preclose ×(1+板幅/100) − 0.005` → 涨停 `limup=1`；`open ≤ preclose ×(1−板幅/100) + 0.005` → 跌停 `limdn=1`。0.005 元 = 0.01 元报价步长的一半，吸收「涨跌停价按分四舍五入」的误差 | `trading.py::limit_flags_open` |
+| 判定 `limit_mode=pct`（旧） | 当日 `pctChg ≥ 板幅 − 0.2` → 涨停；`pctChg ≤ −板幅 + 0.2` → 跌停 | `trading.py::limit_flags` |
+| 回退 | 缺 `preclose` 或 `open ≤ 0` 的位**逐位**回退到 `pct` 判定 | `limit_flags_open` 内 `np.where(ok, …)` |
 | 买入 | 买入日 `limup=1` 的票**剔除**，不补下一名，等权分母同步缩小 | `factor.py` `keep = LIMUP[b, cols] != 1` |
 | 卖出 | 卖出日 `limdn=1` 的票顺延到下一个「非跌停且有价」的交易日，最多 5 个交易日；顺延不了按卖出日收盘计（视作持有到区间末） | `trading.py::sell_plan` |
 | 退市 | 持仓期内永久失去行情的票，在**最后一个有价日按 `AC` 清仓**，记入 `trades.csv` 的 `notes` | `factor.py` `gone` |
-| 计数 | `summary.json`：`limit_skips`（剔了多少仓次）/ `sell_delayed`（顺延仓次）/ `delisted`（退市清仓仓次） | — |
+| 计数 | `summary.json`：`limit_mode` / `limit_skips`（剔了多少仓次）/ `sell_delayed`（顺延仓次）/ `delisted`（退市清仓仓次） | — |
 
 口径边界（读结论时要知道）：
 
-- 判定用的是**当日收盘涨跌幅**，不是「开盘价 = 前收 ×(1+板幅)」的一字板判定。
-  收盘涨停但当天开过板的票会被误剔 → 这条**偏保守**（多剔了本可以买到的票）。
+- 两种判定的差别：`pct` 把「收盘涨停但当天开过板、开盘买得进」的票也剔掉 → **偏保守**；
+  `open`（默认）只在开盘即一字时剔除。实测 `smallcap` 的剔除量 70 → 16 个仓次，
+  `size+trend` 30 → 5；年化影响从 −0.12~−0.91pp 收到 −0.26~+0.27pp（`pb` −0.53pp）。
+  对照见 `docs/LIMIT-IMPACT.md`。
+- `open` 仍偏保守的一端：开盘一字但盘中打开的票按买不到处理。
 - 净值路径：卖出日之后按卖出价**冻结**（`trading.py::path_with_sales`）；没有顺延/退市时
   与旧口径（`AC` 算到卖出日）逐位一致，所以开关只影响成交建模本身。
-- 对照与关闭：`--set limit=false` 回到旧口径，`--set delist=false` 单独关退市清仓。
-  量化对比见 `docs/LIMIT-IMPACT.md`。
+- 开关：`--set limit=false` 回到「不管涨跌停」，`--set limit_mode=pct` 回到旧判定，
+  `--set delist=false` 单独关退市清仓。
 
 ---
 

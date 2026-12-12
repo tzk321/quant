@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from qvcore.core import DATA, period_cost, metrics
-from qvcore.trading import band_pct, limit_flags, path_with_sales, sell_plan
+from qvcore.trading import MODES, band_pct, limit_flags_mode, path_with_sales, sell_plan
 
 DAILY = DATA / "all_daily_bs"
 
@@ -28,8 +28,8 @@ def _load_code(path, code=None):
         code = os.path.basename(path).split(".")[0]
     pct = pd.to_numeric(d["pctChg"], errors="coerce")
     st = pd.to_numeric(d.get("isST"), errors="coerce").fillna(0).to_numpy()
-    band = band_pct(code, d["date"].values.astype("datetime64[D]"), st)
-    d["limup"], d["limdn"] = limit_flags(pct.to_numpy(dtype="float64"), band)
+    # 板幅存成列，判定口径（一字板 / 收盘涨跌幅）在 _panel 里选
+    d["bnd"] = band_pct(code, d["date"].values.astype("datetime64[D]"), st)
     d["fac"] = (1 + pct.fillna(0) / 100).cumprod() / d["close"]
     d["ao"] = d["open"] * d["fac"]
     d["ac"] = d["close"] * d["fac"]
@@ -51,7 +51,7 @@ def load_pool(limit=None):
     return out
 
 
-def _panel(pool, cal):
+def _panel(pool, cal, limit_mode="open"):
     pos = {d: i for i, d in enumerate(cal)}
     codes = sorted(pool)
     T, N = len(cal), len(codes)
@@ -82,9 +82,13 @@ def _panel(pool, cal):
         ST[pp, j] = pd.to_numeric(d["isST"], errors="coerce").fillna(1).to_numpy().astype(np.int8)
         TS[pp, j] = pd.to_numeric(d["tradestatus"], errors="coerce").fillna(0).to_numpy().astype(np.int8)
         AGE[pp, j] = d["age"].to_numpy()
-        if "limup" in d:
-            LIMUP[pp, j] = d["limup"].to_numpy().astype(np.int8)
-            LIMDN[pp, j] = d["limdn"].to_numpy().astype(np.int8)
+        up, dn = limit_flags_mode(limit_mode,
+                                  pd.to_numeric(d["pctChg"], errors="coerce").to_numpy(dtype="float64"),
+                                  d["bnd"].to_numpy(dtype="float64"),
+                                  op=pd.to_numeric(d["open"], errors="coerce").to_numpy(dtype="float64"),
+                                  pre=pd.to_numeric(d["preclose"], errors="coerce").to_numpy(dtype="float64"))
+        LIMUP[pp, j] = up
+        LIMDN[pp, j] = dn
     MC[~np.isfinite(MC)] = np.nan
     MC[MC <= 0] = np.nan
     return codes, OP, AC, MC, RAW, ST, TS, AGE, LIMUP, LIMDN
@@ -96,13 +100,16 @@ def _run_path(AC, lo, hi, cols, entry):
     return np.where(np.isfinite(v), v, np.nan)
 
 
-def run(holdings=20, start="2020-12-01", end=None, cost=True, limit=True, delist=True):
+def run(holdings=20, start="2020-12-01", end=None, cost=True, limit=True, delist=True,
+        limit_mode="open"):
+    if limit_mode not in MODES:
+        raise ValueError(f"limit_mode 只能是 {MODES}，收到 {limit_mode!r}")
     pool = load_pool()
     start = pd.Timestamp(start)
     end = pd.Timestamp(end) if end else max(df["date"].max() for df in pool.values())
     cal = pd.DatetimeIndex(sorted({d for df in pool.values()
                                    for d in df["date"] if start <= d <= end}))
-    codes, OP, AC, MC, RAW, ST, TS, AGE, LIMUP, LIMDN = _panel(pool, cal)
+    codes, OP, AC, MC, RAW, ST, TS, AGE, LIMUP, LIMDN = _panel(pool, cal, limit_mode)
     T = len(cal)
     me = pd.Series(cal, index=cal).groupby([cal.year, cal.month]).last().values
     me = [pd.Timestamp(x) for x in me]
@@ -220,7 +227,8 @@ def run(holdings=20, start="2020-12-01", end=None, cost=True, limit=True, delist
     mb = metrics(bench_s, "D") if len(bench_s) > 2 else {}
     tr = pd.DataFrame(rows)
     summary = {"strategy": f"smallcap N={holdings}", "holdings": holdings,
-               "limit": bool(limit), "delist": bool(delist), "limit_skips": excl, "sell_delayed": delayed, "delisted": delisted,
+               "limit": bool(limit), "delist": bool(delist), "limit_mode": limit_mode if limit else None,
+               "limit_skips": excl, "sell_delayed": delayed, "delisted": delisted,
                "strat": m, "bench": mb,
                "excess_cagr": round(m.get("cagr", 0) - mb.get("cagr", 0), 4),
                "rebal": len(tr), "avg_replaced": round(tr["replaced"].mean(), 3) if len(tr) else 0}

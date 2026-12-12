@@ -16,7 +16,7 @@ import pandas as pd
 
 from qvcore.core import DATA, period_cost, metrics
 from qvcore.paths import CACHE as _CACHE
-from qvcore.trading import band_pct, limit_flags, path_with_sales, sell_plan
+from qvcore.trading import MODES, band_pct, limit_flags_mode, path_with_sales, sell_plan
 
 DAILY = DATA / "all_daily_bs"
 FIN = DATA / "fin"
@@ -37,7 +37,7 @@ ARMS = SINGLE + list(MULTI)
 def _load_one(path):
     try:
         d = pd.read_csv(path, parse_dates=["date"],
-                        usecols=["date", "open", "close", "pctChg", "isST", "tradestatus", "volume", "turn"])
+                        usecols=["date", "open", "preclose", "close", "pctChg", "isST", "tradestatus", "volume", "turn"])
     except Exception:
         return None
     if d.empty:
@@ -45,10 +45,9 @@ def _load_one(path):
     d = d.sort_values("date").reset_index(drop=True)
     code = os.path.basename(path).split(".")[0]
     pct = pd.to_numeric(d["pctChg"], errors="coerce")
-    # 涨跌停标记（板幅按板块/ST 区分，见 qvcore/trading.py）
+    # 板幅按板块/ST 区分（见 qvcore/trading.py）；存成列，判定口径在 _panel 里选
     st = pd.to_numeric(d["isST"], errors="coerce").fillna(0).to_numpy()
-    band = band_pct(code, d["date"].values.astype("datetime64[D]"), st)
-    d["limup"], d["limdn"] = limit_flags(pct.to_numpy(dtype="float64"), band)
+    d["bnd"] = band_pct(code, d["date"].values.astype("datetime64[D]"), st)
     d["fac"] = (1 + pct.fillna(0) / 100).cumprod() / d["close"]
     d["ao"] = d["open"] * d["fac"]
     d["ac"] = d["close"] * d["fac"]
@@ -65,7 +64,7 @@ def load_pool(force=False):
     CACHE.mkdir(parents=True, exist_ok=True)
     import hashlib
     tag = hashlib.md5(str(DATA).encode()).hexdigest()[:8]   # 不同 QV_DATA 不共用缓存
-    pk = CACHE / f"daily_all_v4_{tag}.pkl"      # v4：多出 limup/limdn 两列
+    pk = CACHE / f"daily_all_v5_{tag}.pkl"      # v5：预计算 band 列（limup/limdn 改在 _panel 算）
     if pk.exists() and not force:
         try:
             with open(pk, "rb") as f:
@@ -153,7 +152,7 @@ def load_fin():
     return out
 
 
-def _panel(pool, cal):
+def _panel(pool, cal, limit_mode="open"):
     pos = {d: i for i, d in enumerate(cal)}
     codes = sorted(pool)
     T, N = len(cal), len(codes)
@@ -181,8 +180,13 @@ def _panel(pool, cal):
         ST[pp, j] = _num(d["isST"]).fillna(1).to_numpy().astype(np.int8)
         TS[pp, j] = _num(d["tradestatus"]).fillna(0).to_numpy().astype(np.int8)
         AGE[pp, j] = d["age"].to_numpy()
-        LIMUP[pp, j] = d["limup"].to_numpy().astype(np.int8)
-        LIMDN[pp, j] = d["limdn"].to_numpy().astype(np.int8)
+        up, dn = limit_flags_mode(limit_mode,
+                                  _num(d["pctChg"]).to_numpy(dtype="float64"),
+                                  d["bnd"].to_numpy(dtype="float64"),
+                                  op=_num(d["open"]).to_numpy(dtype="float64"),
+                                  pre=_num(d["preclose"]).to_numpy(dtype="float64"))
+        LIMUP[pp, j] = up
+        LIMDN[pp, j] = dn
     MC[~np.isfinite(MC)] = np.nan
     MC[MC <= 0] = np.nan
     return codes, OP, AC, RAW, MC, ST, TS, AGE, LIMUP, LIMDN
@@ -250,14 +254,16 @@ def build_scores(arm, S, factors):
 
 def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
         risk=None, target_vol=0.25, dd_trigger=0.15, ma_window=200, include_last=False,
-        rebalance="monthly", limit=True, delist=True):
+        rebalance="monthly", limit=True, delist=True, limit_mode="open"):
+    if limit_mode not in MODES:
+        raise ValueError(f"limit_mode 只能是 {MODES}，收到 {limit_mode!r}")
     pool = load_pool()
     fin = load_fin()
     start = pd.Timestamp(start)
     end = pd.Timestamp(end) if end else max(df["date"].max() for df in pool.values())
     cal = pd.DatetimeIndex(sorted({d for df in pool.values()
                                    for d in df["date"] if start <= d <= end}))
-    codes, OP, AC, RAW, MC, ST, TS, AGE, LIMUP, LIMDN = _panel(pool, cal)
+    codes, OP, AC, RAW, MC, ST, TS, AGE, LIMUP, LIMDN = _panel(pool, cal, limit_mode)
     T = len(cal)
     pos = {d: i for i, d in enumerate(cal)}
 
@@ -469,7 +475,8 @@ def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
     rtag = "W" if rebalance == "weekly" else ""
     summary = {"strategy": f"factor {arm}{('+' + risk) if risk else ''}{rtag} N={holdings}", "arm": arm, "rebalance": rebalance,
                "risk": risk, "weight_avg": round(float(np.mean(ws)), 3) if ws else None,
-               "limit": bool(limit), "delist": bool(delist), "limit_skips": excl, "sell_delayed": delayed, "delisted": delisted,
+               "limit": bool(limit), "delist": bool(delist), "limit_mode": limit_mode if limit else None,
+               "limit_skips": excl, "sell_delayed": delayed, "delisted": delisted,
                "strat": m, "bench": mb,
                "excess_cagr": round(m.get("cagr", 0) - mb.get("cagr", 0), 4),
                "rebal": len(tr), "avg_replaced": round(tr["replaced"].mean(), 3) if len(tr) else 0,

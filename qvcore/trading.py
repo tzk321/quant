@@ -5,9 +5,13 @@
 - 板幅：主板 10%；ST/*ST 5%；创业板（30 开头）2020-08-24 起 20%，之前 10%；
   科创板（68 开头）20%。20% 板块的 ST 股在改革后同样是 20%（现实如此），
   只有 10% 板块的 ST 才是 5%（创业板改革前的 ST 也走 5%）。
-- 判定：当日 `pctChg >= 板幅 - 0.2` 视为涨停，`pctChg <= -板幅 + 0.2` 视为跌停
-  （0.2 用来吸收四舍五入与停牌前后的小数误差）。用当日收盘涨跌幅近似，
-  意味着「收在涨停就当作开盘也买不到」，偏保守（真实盘口有开板的情况）。
+- 判定（两套，`limit_mode` 选）：
+  - `open`（默认）：**一字板**。开盘价已经贴住涨跌停价 → 买不到/卖不掉。
+    `open >= preclose ×(1+板幅/100) − 0.005` 判一字涨停，`open <= preclose ×(1−板幅/100) + 0.005`
+    判一字跌停（0.005 元 = 0.01 元报价步长的一半，吸收交易所按分四舍五入的误差）。
+    收盘涨停但当天开过板、开盘买得进的票不再被误剔。缺 `preclose` 或 `open<=0` 时回退 pct 判定。
+  - `pct`（旧口径）：当日 `pctChg >= 板幅 - 0.2` 视为涨停，`pctChg <= -板幅 + 0.2` 视为跌停
+    （0.2 用来吸收四舍五入与停牌前后的小数误差）。收在涨停就当作买不到，偏保守。
 - 买入：买入日涨停 → 该票剔除，不补下一名，等权分母同步缩小。
 - 卖出：卖出日跌停 → 顺延到下一个「非跌停且有价」的交易日，最多 5 个交易日；
   顺延不了就按卖出日收盘价计，视作持有到区间末。
@@ -16,8 +20,10 @@ import numpy as np
 
 # 创业板注册制改革：涨跌幅从 10% 放宽到 20% 的生效日
 CHINEXT_REFORM = np.datetime64("2020-08-24")
-EPS = 0.2          # 判定容差（百分点）
+EPS = 0.2          # pct 口径的判定容差（百分点）
+PX_TOL = 0.005     # open 口径的判定容差（元）= 0.01 元报价步长的一半
 MAX_DELAY = 5      # 跌停卖不出，最多顺延几个交易日
+MODES = ("open", "pct")
 
 
 def band_pct(code, days, is_st):
@@ -39,13 +45,44 @@ def band_pct(code, days, is_st):
 
 
 def limit_flags(pct, band):
-    """→ (limup, limdn) int8 数组。pct 为 NaN（无数据）时标记为 0。"""
+    """pct 口径：→ (limup, limdn) int8 数组。pct 为 NaN（无数据）时标记为 0。"""
     pct = np.asarray(pct, dtype=np.float64)
     band = np.asarray(band, dtype=np.float64)
     with np.errstate(invalid="ignore"):
         up = pct >= band - EPS
         dn = pct <= -band + EPS
     return (up & np.isfinite(pct)).astype(np.int8), (dn & np.isfinite(pct)).astype(np.int8)
+
+
+def limit_flags_open(pre, op, band, pct, tol=PX_TOL):
+    """open 口径（一字板）：开盘价贴住涨跌停价 → (limup, limdn) int8。
+
+    涨跌停价 = 前收 ×(1 ± 板幅/100)，交易所按 0.01 元四舍五入，所以用价格绝对容差
+    `tol`（默认 0.005 = 半步长）吃掉舍入误差。
+    缺 preclose / open<=0 / 非有限 的位回退到 pct 口径（数据没覆盖到的地方不硬判）。
+    """
+    pre = np.asarray(pre, dtype=np.float64)
+    op = np.asarray(op, dtype=np.float64)
+    band = np.asarray(band, dtype=np.float64)
+    pct = np.asarray(pct, dtype=np.float64)
+    ok = np.isfinite(pre) & (pre > 0) & np.isfinite(op) & (op > 0)
+    with np.errstate(invalid="ignore"):
+        up = ok & (op >= pre * (1.0 + band / 100.0) - tol)
+        dn = ok & (op <= pre * (1.0 - band / 100.0) + tol)
+    if not ok.all():                      # 逐位回退，不整列回退
+        up_p, dn_p = limit_flags(pct, band)
+        up = np.where(ok, up, up_p == 1)
+        dn = np.where(ok, dn, dn_p == 1)
+    return up.astype(np.int8), dn.astype(np.int8)
+
+
+def limit_flags_mode(mode, pct, band, op=None, pre=None):
+    """按 `limit_mode` 选口径。`pct` 恒可用；`open` 需要 op/pre，缺了就退回 pct。"""
+    if mode == "pct" or op is None or pre is None:
+        return limit_flags(pct, band)
+    if mode != "open":
+        raise ValueError(f"limit_mode 只能是 {MODES}，收到 {mode!r}")
+    return limit_flags_open(pre, op, band, pct)
 
 
 def sell_plan(ac, limdn, x, cols, px0, t_end, limit=True, max_delay=MAX_DELAY):
