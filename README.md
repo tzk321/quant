@@ -122,6 +122,7 @@ uv run python qv.py bt factor \
 | [docs/SETUP.md](docs/SETUP.md) | 从零搭建，逐步骤带耗时和数据量 | 换机器、给别人搭 |
 | [docs/DATA.md](docs/DATA.md) | 数据字典：每个文件的字段、来源、更新频率、如何重建 | 对数据有疑问 |
 | [docs/PIT.md](docs/PIT.md) | 时点纪律：财务按公告日而非报告期对齐，避免未来函数 | 检查有没有偷看未来 |
+| [docs/LITERATURE.md](docs/LITERATURE.md) | 文献综述：19 篇（多重检验/因子/A 股/成本），每条都写「对我们意味着什么」 | 想知道某个设计有没有文献依据 |
 
 ## 实验纪律（这是这套东西真正的价值）
 
