@@ -69,32 +69,32 @@ def sr0_ann(years, n_trials, sr_ann_for_var=1.0, skew=0.0, kurt=3.0, sr_variance
     return period_to_annual(expected_max_sharpe(var, n_trials))
 
 
-def max_n(sr_ann, years, target=TARGET, skew=0.0, kurt=3.0):
+def max_n(sr_ann, years, target=TARGET, skew=0.0, kurt=3.0, sr_variance=None):
     """给定 T 与最小可检测年化 Sharpe，返回仍能过 target 的最大 N（做不到返回 0）。"""
-    if dsr_of(sr_ann, years, 2, skew, kurt) < target:
+    if dsr_of(sr_ann, years, 2, skew, kurt, sr_variance) < target:
         return 0
     lo, hi = 2, N_CAP
-    if dsr_of(sr_ann, years, hi, skew, kurt) >= target:
+    if dsr_of(sr_ann, years, hi, skew, kurt, sr_variance) >= target:
         return hi
     while lo < hi:
         mid = (lo + hi + 1) // 2
-        if dsr_of(sr_ann, years, mid, skew, kurt) >= target:
+        if dsr_of(sr_ann, years, mid, skew, kurt, sr_variance) >= target:
             lo = mid
         else:
             hi = mid - 1
     return lo
 
 
-def min_sr(years, n_trials, target=TARGET, skew=0.0, kurt=3.0):
+def min_sr(years, n_trials, target=TARGET, skew=0.0, kurt=3.0, sr_variance=None):
     """给定 T 与 N，返回能过 target 的最小年化 Sharpe（做不到返回 None）。"""
     lo, hi = -4.0, 20.0
-    if dsr_of(hi, years, n_trials, skew, kurt) < target:
+    if dsr_of(hi, years, n_trials, skew, kurt, sr_variance) < target:
         return None
-    if dsr_of(lo, years, n_trials, skew, kurt) >= target:
+    if dsr_of(lo, years, n_trials, skew, kurt, sr_variance) >= target:
         return lo
     for _ in range(200):
         mid = (lo + hi) / 2
-        if dsr_of(mid, years, n_trials, skew, kurt) >= target:
+        if dsr_of(mid, years, n_trials, skew, kurt, sr_variance) >= target:
             hi = mid
         else:
             lo = mid
@@ -113,10 +113,11 @@ def _plain(head, rows):
     return "\n".join(out)
 
 
-def table_max_n(years_list, sr_list, target, md):
+def table_max_n(years_list, sr_list, target, md, skew=0.0, kurt=3.0, sr_variance=None):
     rows = []
     for t in years_list:
-        rows.append([f"{t:g} 年"] + [_fmt_n(max_n(s, t, target)) for s in sr_list])
+        rows.append([f"{t:g} 年"] + [_fmt_n(max_n(s, t, target, skew, kurt, sr_variance))
+                             for s in sr_list])
     head = ["样本外 T"] + [f"SR={s:g}" for s in sr_list]
     if md:
         out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
@@ -125,10 +126,11 @@ def table_max_n(years_list, sr_list, target, md):
     return _plain(head, rows)
 
 
-def table_sr0(years_list, n_list, ref_sr, target, md):
+def table_sr0(years_list, n_list, ref_sr, target, md, skew=0.0, kurt=3.0, sr_variance=None):
     rows = []
     for t in years_list:
-        rows.append([f"{t:g} 年"] + [f"{sr0_ann(t, n, ref_sr):.2f}" for n in n_list])
+        rows.append([f"{t:g} 年"] + [f"{sr0_ann(t, n, ref_sr, skew, kurt, sr_variance):.2f}"
+                             for n in n_list])
     head = ["样本外 T"] + [f"N={n:,}" for n in n_list]
     if md:
         out = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
@@ -162,19 +164,20 @@ def main(argv=None):
           f"（ref_sr={a.ref_sr:g}）")
     print()
     print(f"## 表 1：给定 T 与「期望能检测到的最小年化 Sharpe」，N 的上限")
-    print(table_max_n(years_list, sr_list, a.target, a.markdown))
+    print(table_max_n(years_list, sr_list, a.target, a.markdown, a.skew, a.kurt, a.sr_var))
     print()
     print(f"## 表 2：给定 T 与 N，「纯靠运气」能达到的年化 Sharpe 上限 SR₀")
-    print(table_sr0(years_list, n_list, a.ref_sr, a.target, a.markdown))
+    print(table_sr0(years_list, n_list, a.ref_sr, a.target, a.markdown, a.skew, a.kurt, a.sr_var))
     print()
-    ms = min_sr(a.years, a.n, a.target, a.skew, a.kurt)
+    ms = min_sr(a.years, a.n, a.target, a.skew, a.kurt, a.sr_var)
     print(f"## 单点追问：T={a.years:g} 年、N={a.n} → "
           f"最小可检测年化 Sharpe = {'—' if ms is None else f'{ms:.3f}'}")
-    print(f"    SR₀(T={a.years:g}, N={a.n}) = {sr0_ann(a.years, a.n, a.ref_sr):.3f}（年化）")
+    print(f"    SR₀(T={a.years:g}, N={a.n}) = "
+          f"{sr0_ann(a.years, a.n, a.ref_sr, a.skew, a.kurt, a.sr_var):.3f}（年化）")
     print(f"    对照：SR=1.0 时 DSR(T={a.years:g}, N={a.n}) = "
-          f"{dsr_of(1.0, a.years, a.n, a.skew, a.kurt):.4f}")
+          f"{dsr_of(1.0, a.years, a.n, a.skew, a.kurt, a.sr_var):.4f}")
     print(f"    对照：SR=2.0 时 DSR(T={a.years:g}, N={a.n}) = "
-          f"{dsr_of(2.0, a.years, a.n, a.skew, a.kurt):.4f}")
+          f"{dsr_of(2.0, a.years, a.n, a.skew, a.kurt, a.sr_var):.4f}")
     return 0
 
 
