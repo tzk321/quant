@@ -125,13 +125,14 @@ python3 qv.py report [--run runs/<dir>]
 
 ## 7. 价格与复权口径
 
-7.1 面板 `_panel()` 返回：`codes, OP, AC, RAW, MC, ST, TS, AGE`。
+7.1 面板 `_panel()` 返回：`codes, OP, AC, RAW, MC, ST, TS, AGE, AGED, OUT, LIMUP, LIMDN`。
 
 7.2 `OP` / `AC` 为后复权开盘价 / 收盘价，用于计算收益与净值。
 
 7.3 `RAW` 为不复权真实价，**下单价与股数计算必须使用 `RAW`**。使用后复权价计算股数将导致数量错误。
 
-7.4 合格池基本条件：非 ST、正常交易、`RAW >= 1.0`、上市天数 `AGE >= 250`。
+7.4 合格池基本条件：非 ST、正常交易、`RAW >= 1.0`、上市满一年（`AGED >= 365` 自然日，真实 `ipoDate`）、
+    未退市（`OUT == 0`）。`--set age=row` 退回行序号近似 `AGE >= 250`，仅供对照。
 
 ---
 

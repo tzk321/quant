@@ -55,14 +55,22 @@ M[idx[k]:, j] = v[k]                          # 从公告日起向后一直有�
 每期资格条件（`smallcap.py` / `factor.py`）都是**当期横截面**判定，不引用未来：
 
 ```python
-elig = np.isfinite(MC[S]) & (ST[S] == 0) & (TS[S] == 1) & (RAW[S] >= 1.0) & (AGE[S] >= 250)
+# factor.py（默认）——真实上市日
+elig = np.isfinite(RAW[S]) & (ST[S] == 0) & (TS[S] == 1) & (RAW[S] >= 1.0) \
+       & (AGED[S] >= 365) & (OUT[S] == 0)
+# smallcap.py ——仍是行序号近似
+elig = np.isfinite(MC[S]) & (ST[S] == 0) & (TS[S] == 1) & (RAW[S] >= 1.0) & (AGE[S] >= 60)
 ```
 
-`AGE` 是该票在本地面板里的第几个交易日（上市天数近似），阈值 250 天≈一年，避免次新股。
+`AGED` = 当日 − `ipoDate` 的**自然日数**（`data/listing.json`，由 `tools/dl_listing.py` 从 baostock
+`query_stock_basic` 拉取，5568 只含 344 只退市）；`OUT` = 当日 ≥ `outDate`。阈值 365 自然日 = 满一年。
+旧口径 `AGE`（面板里的第几根 K 线）保留为 `--set age=row`，与旧基线的差异见 BRIEF47。
 
 **仍存在的偏差**：票池现在是 `data/universe_all.json`（baostock 全量清单，含 344 只退市票），
-不再只取「当前存活清单」；本地已有的 5454 只日线里，232 只是已退市票。剩下的是
-「按今天时点选票」而不是「按当年时点成分股」的偏差，以及 112 只早已退市、本地从未下过数据的票（多数 2019 年前就无 bar）。
+不再只取「当前存活清单」；本地已有的 5467 只日线里有 232 只是已退市票。剩下的是
+「按今天时点选票」而不是「按当年时点成分股」的偏差（历史时点成分股尚未做）。
+已补：101 只 1999-2018 年退市的票用 `--start 1990-01-01` 拉到了退市前的历史段
+（它们 2019 后本来就没有 bar，对 2020-12 起的回测零影响，只为清单完整）。
 持仓期内退市的票会在最后一个有价日清仓并记入 `trades.csv` 的 `notes`（`docs/METHODS.md` §6.5、§12）。
 缓解办法是保留退市票的历史文件（baostock 能取到退市前的数据），并把
 `data/universe_all.json` 与 `data/manifest.json` 一起冻结；本仓库的 manifest 记录了每只票的首末日期，

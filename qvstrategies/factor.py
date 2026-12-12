@@ -7,6 +7,7 @@
 组合：单因子 top50；多因子 zscore 等权合成后 top50。
 """
 import glob
+import json
 import os
 import pickle
 from pathlib import Path
@@ -20,8 +21,10 @@ from qvcore.trading import MODES, band_pct, limit_flags_mode, path_with_sales, s
 
 DAILY = DATA / "all_daily_bs"
 FIN = DATA / "fin"
+LISTING = DATA / "listing.json"
 CACHE = _CACHE
 PREFIX = ("60", "00", "30", "68")
+AGE_MODES = ("day", "row")   # day=真实上市日；row=数据内行序号（旧）
 
 SINGLE = ["pb", "pe", "ps", "roe", "gm", "nm", "yoy_rev", "yoy_np", "vol60", "mdd60", "size", "mom120"]
 MULTI = {
@@ -58,6 +61,29 @@ def _load_one(path):
         d["mc"] = d["close"] * vol / turn
     d["age"] = np.arange(len(d))
     return d
+
+
+def load_listing():
+    """读 data/listing.json → {code: (ipo, out)}，都是 datetime64[D]；out 为 None 表示未退市。
+
+    文件不存在/读坏了返回 None，调用方回退到 AGE 行序号口径并打印警告。
+    """
+    if not LISTING.exists():
+        return None
+    try:
+        raw = json.loads(LISTING.read_text(encoding="utf-8")).get("stocks", {})
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"⚠ data/listing.json 读不了（{type(e).__name__}: {e}），退回 AGE 行序号口径")
+        return None
+    out = {}
+    for c, v in raw.items():
+        ipo = v.get("ipo") or ""
+        if not ipo:
+            continue
+        o = v.get("out") or ""
+        out[str(c)] = (np.datetime64(ipo, "D"),
+                       np.datetime64(o, "D") if o else None)
+    return out or None
 
 
 def load_pool(force=False):
@@ -152,17 +178,20 @@ def load_fin():
     return out
 
 
-def _panel(pool, cal, limit_mode="open"):
+def _panel(pool, cal, limit_mode="open", listing=None, age_mode="day"):
     pos = {d: i for i, d in enumerate(cal)}
     codes = sorted(pool)
     T, N = len(cal), len(codes)
+    cv = cal.values.astype("datetime64[D]")
     OP = np.full((T, N), np.nan, np.float32)
     AC = np.full((T, N), np.nan, np.float32)
     RAW = np.full((T, N), np.nan, np.float32)
     MC = np.full((T, N), np.nan, np.float32)
     ST = np.zeros((T, N), np.int8)
     TS = np.zeros((T, N), np.int8)
-    AGE = np.zeros((T, N), np.int32)
+    AGE = np.zeros((T, N), np.int32)        # 数据内行序号（旧口径）
+    AGED = np.full((T, N), -1, np.int32)    # 距 ipoDate 的自然日数（新口径）；-1=未知
+    OUT = np.zeros((T, N), np.int8)         # 1 = 当日 >= outDate（已退市）
     LIMUP = np.zeros((T, N), np.int8)
     LIMDN = np.zeros((T, N), np.int8)
     for j, c in enumerate(codes):
@@ -180,6 +209,12 @@ def _panel(pool, cal, limit_mode="open"):
         ST[pp, j] = _num(d["isST"]).fillna(1).to_numpy().astype(np.int8)
         TS[pp, j] = _num(d["tradestatus"]).fillna(0).to_numpy().astype(np.int8)
         AGE[pp, j] = d["age"].to_numpy()
+        if listing is not None:
+            ipo, out = listing.get(c, (None, None))
+            if ipo is not None:
+                AGED[pp, j] = (cv[pp] - ipo).astype("timedelta64[D]").astype(np.int32)
+            if out is not None:
+                OUT[pp, j] = (cv[pp] >= out).astype(np.int8)
         up, dn = limit_flags_mode(limit_mode,
                                   _num(d["pctChg"]).to_numpy(dtype="float64"),
                                   d["bnd"].to_numpy(dtype="float64"),
@@ -189,7 +224,7 @@ def _panel(pool, cal, limit_mode="open"):
         LIMDN[pp, j] = dn
     MC[~np.isfinite(MC)] = np.nan
     MC[MC <= 0] = np.nan
-    return codes, OP, AC, RAW, MC, ST, TS, AGE, LIMUP, LIMDN
+    return codes, OP, AC, RAW, MC, ST, TS, AGE, AGED, OUT, LIMUP, LIMDN
 
 
 def _pit(codes, fin, cal, field):
@@ -254,16 +289,26 @@ def build_scores(arm, S, factors):
 
 def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
         risk=None, target_vol=0.25, dd_trigger=0.15, ma_window=200, include_last=False,
-        rebalance="monthly", limit=True, delist=True, limit_mode="open"):
+        rebalance="monthly", limit=True, delist=True, limit_mode="open", age="day",
+        age_min=365):
     if limit_mode not in MODES:
         raise ValueError(f"limit_mode 只能是 {MODES}，收到 {limit_mode!r}")
+    if age not in AGE_MODES:
+        raise ValueError(f"age 只能是 {AGE_MODES}，收到 {age!r}")
     pool = load_pool()
     fin = load_fin()
+    listing = load_listing() if age == "day" else None
+    if age == "day" and listing is None:
+        print("⚠ 没有可用的 data/listing.json：AGE 退回「数据内行序号」口径"
+              "（跑 python tools/dl_listing.py 生成，见 BRIEF47）")
+    eff_age = "day" if (age == "day" and listing is not None) else "row"
+    amin_bars = int(round(int(age_min) * 250 / 365)) if eff_age == "row" else int(age_min)
     start = pd.Timestamp(start)
     end = pd.Timestamp(end) if end else max(df["date"].max() for df in pool.values())
     cal = pd.DatetimeIndex(sorted({d for df in pool.values()
                                    for d in df["date"] if start <= d <= end}))
-    codes, OP, AC, RAW, MC, ST, TS, AGE, LIMUP, LIMDN = _panel(pool, cal, limit_mode)
+    codes, OP, AC, RAW, MC, ST, TS, AGE, AGED, OUT, LIMUP, LIMDN = _panel(
+        pool, cal, limit_mode, listing if eff_age == "day" else None, eff_age)
     T = len(cal)
     pos = {d: i for i, d in enumerate(cal)}
 
@@ -337,8 +382,14 @@ def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
         sell_day = cal[x]
 
         score = build_scores(arm, S, factors)
-        elig = (np.isfinite(RAW[S]) & np.isfinite(score) & (ST[S] == 0) & (TS[S] == 1)
-                & (RAW[S] >= 1.0) & (AGE[S] >= 250))
+        base_elig = (np.isfinite(RAW[S]) & np.isfinite(score) & (ST[S] == 0) & (TS[S] == 1)
+                     & (RAW[S] >= 1.0))
+        if eff_age == "day":
+            elig = base_elig & (AGED[S] >= int(age_min)) & (OUT[S] == 0)
+        else:
+            # row 口径的 AGE 是「数据里第几根 K 线」≈ 交易日数。把自然日门槛换算成 K 线数
+            # （一年 365 自然日 ≈ 250 交易日），这样 age=row 与旧基线逐位可比。
+            elig = base_elig & (AGE[S] >= amin_bars)
         idx = np.flatnonzero(elig)
         if idx.size < holdings:
             continue
@@ -476,6 +527,8 @@ def run(arm="pb", holdings=50, start="2020-12-01", end=None, cost=True,
     summary = {"strategy": f"factor {arm}{('+' + risk) if risk else ''}{rtag} N={holdings}", "arm": arm, "rebalance": rebalance,
                "risk": risk, "weight_avg": round(float(np.mean(ws)), 3) if ws else None,
                "limit": bool(limit), "delist": bool(delist), "limit_mode": limit_mode if limit else None,
+               "age": eff_age, "age_min": int(age_min),
+               "age_src": "listing.json" if eff_age == "day" else ("fallback:row" if age == "day" else "row"),
                "limit_skips": excl, "sell_delayed": delayed, "delisted": delisted,
                "strat": m, "bench": mb,
                "excess_cagr": round(m.get("cagr", 0) - mb.get("cagr", 0), 4),
