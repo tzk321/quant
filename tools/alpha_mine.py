@@ -654,6 +654,7 @@ def main(argv=None):
 
     gens = 1 if a.dry else a.gens
     out = Path(a.out) if a.out else RUNS / f"mine_{time.strftime('%Y%m%d-%H%M')}"
+    out.mkdir(parents=True, exist_ok=True)
     t_start = time.time()
     print(f"[1/4] 建面板（{a.panel_start} 起，v6 缓存）…")
     fields, cal, codes, pa = build_fields(a.panel_start)
@@ -801,7 +802,6 @@ def main(argv=None):
         "elapsed_min": round((time.time() - t_start) / 60, 1),
     }
 
-    out.mkdir(parents=True, exist_ok=True)
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "factors.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     ic = {"date": [str(d.date()) for d in cal]}
